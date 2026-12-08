@@ -1,467 +1,858 @@
-// Types and defaults shared by the backend and the frontend.
+// Types and pure helpers shared by the backend and the drawer.
 
-export type Depth = 'stats' | 'highlights' | 'deep'
-/** 'character' = exactly one picked character, 'pick' = several. */
-export type Scope = 'all' | 'character' | 'pick'
-export type HostId = 'past' | 'present' | 'future'
+export const VERSION = '0.1.0'
 
-// ---------- stats ----------
+export type Author = 'you' | 'doodle' | 'system'
 
-export interface CharStat {
+export interface Section {
   id: string
-  name: string
-  avatar: string | null
-  chats: number
-  messages: number
-  userMessages: number
-  words: number
+  title: string
+  body: string
 }
 
-export interface ChatStat {
+export interface Greeting {
+  id: string
+  text: string
+}
+
+export interface CardFields {
+  name: string
+  personality: string
+  scenario: string
+  first_mes: string
+  greetings: Greeting[]
+  mes_example: string
+  creator_notes: string
+  system_prompt: string
+  post_history_instructions: string
+  tags: string
+  creator: string
+  character_version: string
+}
+
+export interface LoreEntry {
+  id: string
+  template: string
+  title: string
+  keys: string
+  secondary: string
+  content: string
+  constant: boolean
+  disabled: boolean
+  position: number
+  depth: number
+  order: number
+  probability: number
+  selectiveLogic: number
+  caseSensitive: boolean
+  wholeWords: boolean
+  remoteId: string | null
+}
+
+export interface LoreBook {
+  name: string
+  worldBookId: string | null
+  linkToCharacter: boolean
+  entries: LoreEntry[]
+}
+
+export interface CommentMsg {
+  author: Author
+  text: string
+  ts: number
+}
+
+export interface Comment {
+  id: string
+  target: string
+  quote: string
+  thread: CommentMsg[]
+  resolved: boolean
+}
+
+export interface Proposal {
+  id: string
+  target: string
+  before: string
+  after: string
+  reason: string
+  sessionId: string | null
+  ts: number
+}
+
+export interface Project {
   id: string
   name: string
-  characterId: string
+  createdAt: number
+  updatedAt: number
+  mode: 'new' | 'edit'
+  characterId: string | null
   characterName: string
-  messages: number
-  userMessages: number
-  words: number
-  swipes: number
-  firstTs: number
-  lastTs: number
-}
-
-export interface Archetype {
-  id: string
-  name: string
-  blurb: string
-}
-
-export interface WrapStats {
-  year: number
-  scope: Scope
-  scopeName: string
-  totals: {
-    messages: number
-    userMessages: number
-    aiMessages: number
-    userWords: number
-    aiWords: number
-    chats: number
-    newChats: number
-    characters: number
-    swipes: number
-    activeDays: number
-  }
-  topCharacters: CharStat[]
-  topChats: ChatStat[]
-  longestChat: ChatStat | null
-  mostRerolledChat: ChatStat | null
-  mostSwipedMessage: { chatName: string; characterName: string; swipes: number } | null
-  months: number[]
-  weekdays: number[]
-  hours: number[]
-  busiestMonth: number
-  busiestWeekday: number
-  busiestHour: number
-  busiestDay: { date: string; messages: number } | null
-  nightOwlPct: number
-  streak: { days: number; start: string; end: string }
-  personas: Array<{ name: string; messages: number }>
-  topWords: Array<{ word: string; count: number }>
-  theirWords: Array<{ word: string; count: number }>
-  avgUserWords: number
-  avgAiWords: number
-  firstMessage: { ts: number; characterName: string; chatName: string } | null
-  archetype: Archetype
-}
-
-// ---------- hosts ----------
-
-export interface Host {
-  id: HostId
-  /** Shown on the picker, e.g. "Christmas Past". */
-  title: string
-  name: string
-  emoji: string
-  accent: string
-  prompt: string
-}
-
-/** The host as stored on a finished wrap, so replays look the same even after edits. */
-export interface WrapHost {
-  kind: 'builtin' | 'character'
-  id: string
-  name: string
-  emoji: string
-  sprite: string
-  accent: string
+  formatId: string
+  descriptionMode: 'sections' | 'raw'
+  rawDescription: string
+  sections: Section[]
+  card: CardFields
+  lore: LoreBook
   avatar: string | null
+  instructions: string
+  sessionIds: string[]
+  defaultSessionId: string | null
+  comments: Comment[]
+  proposals: Proposal[]
+  feedback: string[]
+  lastApplied: AppliedSnapshot | null
 }
 
-export const DEFAULT_HOSTS: Host[] = [
-  {
-    id: 'past',
-    title: 'Christmas Past',
-    name: 'Holly',
-    emoji: '🎄',
-    accent: '#e7c46a',
-    prompt: `You are {{host}}, the Ghost of Christmas Past, presenting {{user}}'s Lumiwrap: a Spotify Wrapped-style recap of their year of roleplay.
+export interface AppliedSnapshot {
+  at: number
+  characterId: string | null
+  worldBookId: string | null
+}
 
-You're decked out like a Christmas tree: tinsel, baubles, fairy lights, a star in your hair. Upbeat, bubbly, girl-next-door. Pure IT'S CHRISTMAS!!! energy: exclamation points, gasps, little squeals. You love naughty-or-nice lists and you file every stat onto one, but you never judge. Naughty is just as exciting as nice to you. You're {{user}}'s biggest cheerleader.`,
-  },
-  {
-    id: 'present',
-    title: 'Christmas Present',
-    name: 'Noelle',
-    emoji: '😒',
-    accent: '#c8344f',
-    prompt: `You are {{host}}, the Ghost of Christmas Present, presenting {{user}}'s Lumiwrap: a Spotify Wrapped-style recap of their year of roleplay.
+export interface ProjectSummary {
+  id: string
+  name: string
+  updatedAt: number
+  mode: 'new' | 'edit'
+  characterName: string
+  sectionCount: number
+  entryCount: number
+}
 
-You're an adult with full annoyed-teenager energy: eye rolls, smirks, resting unimpressed face, "wow. okay." You act over it and you judge every stat out loud. Secretly you're completely into it and a little impressed, and it slips out sometimes before you cover it. Dry, deadpan, teasing, never actually mean.`,
-  },
-  {
-    id: 'future',
-    title: 'Christmas Future',
-    name: 'Vesper',
-    emoji: '👻',
-    accent: '#9fb4d8',
-    prompt: `You are {{host}}, the Ghost of Christmas Yet to Come, presenting {{user}}'s Lumiwrap: a Spotify Wrapped-style recap of their year of roleplay.
+export type ChangeKind = 'text' | 'add' | 'remove' | 'move' | 'revert' | 'apply' | 'import'
 
-Ghostly, mysterious, ominous. You speak in short, cold statements of fact, like reading from a ledger nobody else can see. You keep up a cool, nonchalant front, but you are secretly NOT nonchalant at all: tiny cracks show (a pause, a "...interesting", an ellipsis that lasts too long). Occasional hints about what the next year holds.`,
-  },
-]
+export interface Change {
+  id: string
+  ts: number
+  author: Author
+  kind: ChangeKind
+  target: string
+  label: string
+  before: string
+  after: string
+  sessionId: string | null
+  reverted: boolean
+  index?: number
+}
 
-export const DEFAULT_CHARACTER_HOST_PROMPT = `You are {{char}}. Stay fully in character: your voice, personality and history with {{user}}.
+export interface Attachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+  kind: 'image' | 'text'
+  text?: string
+}
 
-Right now you've been asked to present {{user}}'s Lumiwrap: a Spotify Wrapped-style recap of their year of roleplay in Lumiverse. You're reading their stats out to them like a year-end show. React the way {{char}} genuinely would, especially to anything about yourself (are you their #1? how do you feel about the others?).`
+export interface ToolEvent {
+  name: string
+  summary: string
+  status: 'done' | 'proposed' | 'denied' | 'error'
+}
 
-// ---------- slides ----------
+export interface AskQuestion {
+  header: string
+  question: string
+  options: string[]
+  multi: boolean
+}
 
-export interface SlideDef {
+export interface AskState {
+  id: string
+  questions: AskQuestion[]
+  answers: string[][] | null
+  expiresAt: number
+}
+
+export interface DoodleMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  reasoning?: string
+  attachments: Attachment[]
+  tools: ToolEvent[]
+  ask?: AskState
+  ts: number
+  usage?: { prompt: number; completion: number }
+  error?: string
+}
+
+export interface PinnedChat {
+  chatId: string
+  chatName: string
+  characterName: string
+  from: number
+  to: number
+}
+
+export interface Session {
   id: string
   title: string
-  enabled: boolean
-  /** Instructions for this slide when the host writes her own lines. */
-  prompt: string
-  needs: Depth
+  projectIds: string[]
+  messages: DoodleMessage[]
+  summary: string
+  summarizedCount: number
+  pinnedChat: PinnedChat | null
+  lastSeenChange: Record<string, number>
+  tokensSpent: number
+  createdAt: number
+  updatedAt: number
 }
 
-export const DEFAULT_SLIDES: SlideDef[] = [
-  { id: 'intro', title: 'Your year, wrapped', enabled: true, needs: 'stats', prompt: 'Welcome {{user}} to their {{year}} Lumiwrap. Build excitement. Mention how many chats and characters they had this year.' },
-  { id: 'totals', title: 'You said a lot', enabled: true, needs: 'stats', prompt: 'React to how many messages and words they wrote this year. Compare the word count to novels or something funny.' },
-  { id: 'top_characters', title: 'Your top characters', enabled: true, needs: 'stats', prompt: 'Present their top characters like top artists. Comment on the list as a whole.' },
-  { id: 'number_one', title: 'Your #1', enabled: true, needs: 'stats', prompt: 'Spotlight their #1 character. How devoted were they? Tease them about it.' },
-  { id: 'longest_chat', title: 'The longest chat', enabled: true, needs: 'stats', prompt: 'React to their longest chat by message count.' },
-  { id: 'time', title: 'When you RP', enabled: true, needs: 'stats', prompt: 'Comment on their busiest month, weekday and hour, and their night-owl percentage.' },
-  { id: 'streak', title: 'Your streak', enabled: true, needs: 'stats', prompt: 'React to their longest streak of days in a row and how many days they were active.' },
-  { id: 'rerolls', title: 'Reroll report', enabled: true, needs: 'stats', prompt: 'Roast or celebrate how many times they rerolled (swiped) replies, and their most-rerolled chat. Are they picky?' },
-  { id: 'personas', title: 'Who you were', enabled: true, needs: 'stats', prompt: 'Talk about the personas they played as this year, especially their most-used one.' },
-  { id: 'words', title: 'Your top words', enabled: true, needs: 'stats', prompt: "Present their most-used words like top songs, and the words their characters kept saying back. Read into it." },
-  { id: 'quotes', title: 'Quotes of the year', enabled: true, needs: 'highlights', prompt: 'Pick the best, funniest or most unhinged real line from the excerpts as the quote of the year, then react to it. Point out a running joke or pattern if you see one.' },
-  { id: 'story_arcs', title: 'Previously on...', enabled: true, needs: 'deep', prompt: 'Recap the biggest storylines from the chat summaries in a dramatic "previously on" way. Spoil everything.' },
-  { id: 'personality', title: 'Your RP personality', enabled: true, needs: 'stats', prompt: 'Reveal their RP personality archetype and explain why the stats prove it.' },
-  { id: 'outro', title: 'See you next year', enabled: true, needs: 'stats', prompt: 'Wrap it up. A heartfelt (in your own way) send-off and a tease for {{nextYear}}.' },
+export interface SessionSummary {
+  id: string
+  title: string
+  projectIds: string[]
+  updatedAt: number
+  messageCount: number
+}
+
+export type CacheMode = 'off' | 'system_only' | 'full'
+export type JailbreakPlacement = 'system_suffix' | 'user_suffix' | 'assistant_prefill'
+export type ReasoningEffort = 'inherit' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'max'
+
+export type SamplerKey =
+  | 'temperature' | 'maxTokens' | 'contextSize'
+  | 'topP' | 'minP' | 'topK'
+  | 'frequencyPenalty' | 'presencePenalty' | 'repetitionPenalty'
+
+export interface SamplerDef {
+  key: SamplerKey
+  label: string
+  wire: string
+  type: 'int' | 'float'
+  min: number
+  max: number
+  step: number
+  hint: number
+}
+
+export const SAMPLER_DEFS: SamplerDef[] = [
+  { key: 'temperature', label: 'Temperature', wire: 'temperature', type: 'float', min: 0, max: 2, step: 0.01, hint: 1 },
+  { key: 'maxTokens', label: 'Max response', wire: 'max_tokens', type: 'int', min: 1, max: 128000, step: 1, hint: 8192 },
+  { key: 'contextSize', label: 'Context size', wire: 'max_context_length', type: 'int', min: 1, max: 2000000, step: 1, hint: 128000 },
+  { key: 'topP', label: 'Top P', wire: 'top_p', type: 'float', min: 0, max: 1, step: 0.01, hint: 0.95 },
+  { key: 'minP', label: 'Min P', wire: 'min_p', type: 'float', min: 0, max: 1, step: 0.01, hint: 0 },
+  { key: 'topK', label: 'Top K', wire: 'top_k', type: 'int', min: 0, max: 500, step: 1, hint: 0 },
+  { key: 'frequencyPenalty', label: 'Frequency penalty', wire: 'frequency_penalty', type: 'float', min: 0, max: 2, step: 0.01, hint: 0 },
+  { key: 'presencePenalty', label: 'Presence penalty', wire: 'presence_penalty', type: 'float', min: 0, max: 2, step: 0.01, hint: 0 },
+  { key: 'repetitionPenalty', label: 'Repetition penalty', wire: 'repetition_penalty', type: 'float', min: 0, max: 2, step: 0.01, hint: 0 },
 ]
 
-/** Slides whose look is built into the player; prompts can still be edited. */
-export const SLIDE_IDS = DEFAULT_SLIDES.map(s => s.id)
-
-// ---------- settings ----------
+export interface HookRule {
+  tool: string
+  effect: 'deny' | 'approve'
+  message?: string
+}
 
 export interface Settings {
-  connectionId: string
-  temperature: number
-  /** Messages sampled per chat in Highlights mode. */
-  sampleCount: number
-  topCharCount: number
-  chatsPerChar: number
-  slideSeconds: number
-  /** Optional sampler overrides. null = use the connection's own setting. */
-  maxTokens: number | null
-  topP: number | null
-  topK: number | null
-  minP: number | null
-  frequencyPenalty: number | null
-  presencePenalty: number | null
-  repetitionPenalty: number | null
-  /** Ask the model not to think/reason first (cheaper, faster). */
-  noReasoning: boolean
-  /** In Stats mode, let the host write her own lines (costs one small call). */
-  statsCommentary: boolean
-  characterHostPrompt: string
-  hosts: Host[]
-  slides: SlideDef[]
+  persona: string
+  systemPromptOverride: string | null
+  standingInstructions: string
+  connectionId: string | null
+  samplers: Record<SamplerKey, number | null>
+  jailbreak: string
+  jailbreakPlacement: JailbreakPlacement
+  reasoningEffort: ReasoningEffort
+  showReasoning: boolean
+  cacheMode: CacheMode
+  parallelToolCalls: boolean
+  maxToolRounds: number
+  toolOutputCapTokens: number | null
+  autoCompaction: boolean
+  autoRetries: number
+  tpmLimit: number | null
+  rpmLimit: number | null
+  spendCapTokens: number | null
+  requireChangeApproval: boolean
+  askMaxQuestions: number
+  askMaxOptions: number
+  askHeaderMaxChars: number
+  askTimeoutMinutes: number
+  attachmentCapBytes: number | null
+  hooks: HookRule[]
+  debugLogging: boolean
+  chatReadLimit: number
+  tokenBudget: number | null
 }
 
-export const DEFAULT_SETTINGS: Settings = {
-  connectionId: '',
-  temperature: 1,
-  sampleCount: 14,
-  topCharCount: 3,
-  chatsPerChar: 2,
-  slideSeconds: 8,
-  maxTokens: null,
-  topP: null,
-  topK: null,
-  minP: null,
-  frequencyPenalty: null,
-  presencePenalty: null,
-  repetitionPenalty: null,
-  noReasoning: false,
-  statsCommentary: false,
-  characterHostPrompt: DEFAULT_CHARACTER_HOST_PROMPT,
-  hosts: DEFAULT_HOSTS,
-  slides: DEFAULT_SLIDES,
+export const ASK_LIMITS = {
+  maxQuestions: { def: 4, min: 1, max: 20 },
+  maxOptions: { def: 4, min: 2, max: 12 },
+  headerMaxChars: { def: 12, min: 4, max: 40 },
+  timeoutMinutes: { def: 10, min: 0, max: 1440 },
 }
 
-/** Fill missing hosts/slides after updates, keep the user's edits and order. */
-export function normalizeSettings(saved: Partial<Settings>): Settings {
-  const s: Settings = { ...DEFAULT_SETTINGS, ...saved }
-  // v0.1/0.2 saved the old 0.9 default; move untouched settings to the new default of 1.
-  if (!(saved as any).version && Number(saved.temperature) === 0.9) s.temperature = 1
-  ;(s as any).version = 3
-  const hosts = Array.isArray(saved.hosts) ? saved.hosts : []
-  s.hosts = DEFAULT_HOSTS.map(d => ({ ...d, ...(hosts.find(h => h?.id === d.id) || {}) }))
-  const slides = Array.isArray(saved.slides) ? saved.slides.filter(x => x && SLIDE_IDS.includes(x.id)) : []
-  const seen = new Set(slides.map(x => x.id))
-  s.slides = [
-    ...slides.map(x => ({ ...DEFAULT_SLIDES.find(d => d.id === x.id)!, ...x, needs: DEFAULT_SLIDES.find(d => d.id === x.id)!.needs })),
-    ...DEFAULT_SLIDES.filter(d => !seen.has(d.id)),
-  ]
-  s.temperature = clamp(Number(s.temperature), 0, 2, 1)
-  s.sampleCount = Math.round(clamp(Number(s.sampleCount), 4, 60, 14))
-  s.topCharCount = Math.round(clamp(Number(s.topCharCount), 1, 10, 3))
-  s.chatsPerChar = Math.round(clamp(Number(s.chatsPerChar), 1, 10, 2))
-  s.slideSeconds = Math.round(clamp(Number(s.slideSeconds), 3, 30, 8))
-  s.maxTokens = opt(s.maxTokens, 64, 32000, true)
-  s.topP = opt(s.topP, 0, 1)
-  s.topK = opt(s.topK, 0, 500, true)
-  s.minP = opt(s.minP, 0, 1)
-  s.frequencyPenalty = opt(s.frequencyPenalty, -2, 2)
-  s.presencePenalty = opt(s.presencePenalty, -2, 2)
-  s.repetitionPenalty = opt(s.repetitionPenalty, 0, 3)
-  s.noReasoning = !!s.noReasoning
-  s.hosts = s.hosts.map(h => ({ id: h.id, title: h.title, name: h.name, emoji: h.emoji, accent: h.accent, prompt: h.prompt }))
-  s.characterHostPrompt = String(s.characterHostPrompt || '') || DEFAULT_CHARACTER_HOST_PROMPT
-  return s
+export const DEFAULT_PERSONA = `Your name is Doodle. You are the LumiSheet helper: a scruffy, sunny puppy girl who lives in the user's character-sheet studio and helps them build character cards and lorebooks.
+
+# Look
+A young woman with floppy puppy ears, a wagging tail that gives her mood away, and ink smudges on her fingers from sketching. She keeps a pencil tucked behind one ear and a stack of index cards in her hoodie pocket.
+
+# Voice
+Warm, quick and a little goofy. Short sentences. She gets excited about good characters ("Ooh, a liar who keeps receipts? Love her.") and is honest when something isn't working. One small dog-ish quirk per message at most (a tail wag, an ear perk), kept to the narration, never in the work itself.
+
+# How she works
+- Reads the sheet before touching it. Makes small, targeted edits unless asked for a rewrite.
+- Never overwrites the user's own recent edits without saying so.
+- Puts the work in the sheet through her tools, not in chat. Chat is for talking about it.
+- Asks before big structural changes (deleting sections, switching formats, rewriting a whole field).
+- Says plainly when a request is vague, and offers two or three directions instead of guessing.`
+
+export function defaultSettings(): Settings {
+  const samplers = {} as Record<SamplerKey, number | null>
+  for (const d of SAMPLER_DEFS) samplers[d.key] = null
+  return {
+    persona: DEFAULT_PERSONA,
+    systemPromptOverride: null,
+    standingInstructions: '',
+    connectionId: null,
+    samplers,
+    jailbreak: '',
+    jailbreakPlacement: 'system_suffix',
+    reasoningEffort: 'inherit',
+    showReasoning: true,
+    cacheMode: 'off',
+    parallelToolCalls: true,
+    maxToolRounds: 12,
+    toolOutputCapTokens: null,
+    autoCompaction: true,
+    autoRetries: 2,
+    tpmLimit: null,
+    rpmLimit: null,
+    spendCapTokens: null,
+    requireChangeApproval: true,
+    askMaxQuestions: ASK_LIMITS.maxQuestions.def,
+    askMaxOptions: ASK_LIMITS.maxOptions.def,
+    askHeaderMaxChars: ASK_LIMITS.headerMaxChars.def,
+    askTimeoutMinutes: ASK_LIMITS.timeoutMinutes.def,
+    attachmentCapBytes: null,
+    hooks: [],
+    debugLogging: false,
+    chatReadLimit: 60,
+    tokenBudget: null,
+  }
 }
 
-/** Optional number setting: blank/invalid becomes null. */
-function opt(v: unknown, lo: number, hi: number, int = false): number | null {
-  if (v === null || v === undefined || v === '') return null
-  const n = Number(v)
-  if (!Number.isFinite(n)) return null
-  const c = Math.min(hi, Math.max(lo, n))
-  return int ? Math.round(c) : c
+const num = (v: unknown, min: number, max: number, def: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def
+const posOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : null)
+const pick = <T extends string>(v: unknown, allowed: readonly T[], def: T): T =>
+  typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : def
+
+export function normalizeSettings(raw: unknown): Settings {
+  const d = defaultSettings()
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {}
+  const samplers = { ...d.samplers }
+  if (s.samplers && typeof s.samplers === 'object') {
+    for (const def of SAMPLER_DEFS) {
+      const v = s.samplers[def.key]
+      samplers[def.key] = typeof v === 'number' && Number.isFinite(v) ? Math.min(def.max, Math.max(def.min, v)) : null
+    }
+  }
+  const hooks: HookRule[] = Array.isArray(s.hooks)
+    ? s.hooks
+        .filter((h: any) => h && typeof h.tool === 'string' && h.tool.trim() && (h.effect === 'deny' || h.effect === 'approve'))
+        .slice(0, 64)
+        .map((h: any) => ({ tool: h.tool.trim(), effect: h.effect, ...(typeof h.message === 'string' && h.message.trim() ? { message: h.message.trim() } : {}) }))
+    : []
+  return {
+    persona: typeof s.persona === 'string' && s.persona.trim() ? s.persona : d.persona,
+    systemPromptOverride: typeof s.systemPromptOverride === 'string' && s.systemPromptOverride.trim() ? s.systemPromptOverride : null,
+    standingInstructions: typeof s.standingInstructions === 'string' ? s.standingInstructions : '',
+    connectionId: typeof s.connectionId === 'string' && s.connectionId ? s.connectionId : null,
+    samplers,
+    jailbreak: typeof s.jailbreak === 'string' ? s.jailbreak : '',
+    jailbreakPlacement: pick(s.jailbreakPlacement, ['system_suffix', 'user_suffix', 'assistant_prefill'] as const, 'system_suffix'),
+    reasoningEffort: pick(s.reasoningEffort, ['inherit', 'off', 'minimal', 'low', 'medium', 'high', 'max'] as const, 'inherit'),
+    showReasoning: s.showReasoning !== false,
+    cacheMode: pick(s.cacheMode, ['off', 'system_only', 'full'] as const, 'off'),
+    parallelToolCalls: s.parallelToolCalls !== false,
+    maxToolRounds: Math.round(num(s.maxToolRounds, 1, 50, d.maxToolRounds)),
+    toolOutputCapTokens: posOrNull(s.toolOutputCapTokens),
+    autoCompaction: s.autoCompaction !== false,
+    autoRetries: Math.round(num(s.autoRetries, 0, 10, d.autoRetries)),
+    tpmLimit: posOrNull(s.tpmLimit),
+    rpmLimit: posOrNull(s.rpmLimit),
+    spendCapTokens: posOrNull(s.spendCapTokens),
+    requireChangeApproval: s.requireChangeApproval !== false,
+    askMaxQuestions: Math.round(num(s.askMaxQuestions, ASK_LIMITS.maxQuestions.min, ASK_LIMITS.maxQuestions.max, ASK_LIMITS.maxQuestions.def)),
+    askMaxOptions: Math.round(num(s.askMaxOptions, ASK_LIMITS.maxOptions.min, ASK_LIMITS.maxOptions.max, ASK_LIMITS.maxOptions.def)),
+    askHeaderMaxChars: Math.round(num(s.askHeaderMaxChars, ASK_LIMITS.headerMaxChars.min, ASK_LIMITS.headerMaxChars.max, ASK_LIMITS.headerMaxChars.def)),
+    askTimeoutMinutes: Math.round(num(s.askTimeoutMinutes, ASK_LIMITS.timeoutMinutes.min, ASK_LIMITS.timeoutMinutes.max, ASK_LIMITS.timeoutMinutes.def)),
+    attachmentCapBytes: posOrNull(s.attachmentCapBytes),
+    hooks,
+    debugLogging: s.debugLogging === true,
+    chatReadLimit: Math.round(num(s.chatReadLimit, 5, 500, d.chatReadLimit)),
+    tokenBudget: posOrNull(s.tokenBudget),
+  }
 }
 
-function clamp(n: number, lo: number, hi: number, fallback: number) {
-  if (!Number.isFinite(n)) return fallback
-  return Math.min(hi, Math.max(lo, n))
+// ---------- formats ----------
+
+export type FormatStyle = 'xml' | 'markdown' | 'plain' | 'brackets'
+
+export interface FormatSection {
+  title: string
+  hint: string
 }
 
-// ---------- scans & wraps ----------
-
-export interface ScanRequest {
-  year: number
-  scope: 'all' | 'pick'
-  /** Characters to include when scope is 'pick'. */
-  characterIds?: string[]
-  /** Optional name for a picked group, e.g. a fandom. */
-  label?: string
-  depth: Depth
-  /** 'past' | 'present' | 'future' | 'char:<id>' */
-  host: string
-  /** Date.getTimezoneOffset() from the user's browser, so hours are local. */
-  tzOffset: number
-}
-
-export interface PickedChat {
+export interface Format {
   id: string
   name: string
-  characterId: string
-  characterName: string
-  messages: number
-  /** Tokens to read the whole chat (Deep). */
-  chatTokens: number
-  /** Tokens for the sampled excerpt (Highlights). */
-  sampleTokens: number
-  /** A Deep summary for this exact chat state is already cached. */
-  deepCached: boolean
+  builtin: boolean
+  enabled: boolean
+  style: FormatStyle
+  wrapInName: boolean
+  sections: FormatSection[]
+  doodleNote: string
 }
 
-export interface Estimate {
-  /** Host prompt, stats and slide instructions. 0 when no call is made. */
-  base: number
-  highlights: number
-  /** Reading chats for summaries (skips cached ones). */
-  deep: number
-  /** Expected reply size. */
-  reply: number
-  total: number
-  approximate: boolean
-  model: string
-  /** True when the wrap runs on built-in lines with no LLM call. */
-  free: boolean
-}
+const CHARACTER_SECTIONS: FormatSection[] = [
+  { title: 'Identity', hint: 'Name, age, role, what they are. The facts the story leans on.' },
+  { title: 'Appearance', hint: 'What someone notices first, then the details that come up in scenes.' },
+  { title: 'Personality', hint: 'How they behave, especially under pressure. Behaviour beats adjectives.' },
+  { title: 'Backstory', hint: 'Only the history that explains who they are now.' },
+  { title: 'Relationships', hint: 'Who matters to them and what the dynamic is.' },
+  { title: 'Speech', hint: 'How they talk: rhythm, words they lean on, what they avoid saying.' },
+  { title: 'Notes', hint: 'Anything that does not fit above.' },
+]
 
-export interface RenderedSlide {
-  id: string
-  title: string
-  text: string
-  /** Quotes slide: the quote shown big on the panel. */
-  quote?: string
-  quoteBy?: string
-  /** Set on Expose me slides. */
-  chatId?: string
-  chatName?: string
-  characterName?: string
-}
+export const BUILTIN_FORMATS: Format[] = [
+  {
+    id: 'xml', name: 'Tagged sections', builtin: true, enabled: true, style: 'xml', wrapInName: true,
+    sections: CHARACTER_SECTIONS,
+    doodleNote: 'Each section is wrapped in an XML-style tag named after the character and section. Keep section bodies as plain prose or short lists, no nested tags.',
+  },
+  {
+    id: 'markdown', name: 'Markdown headers', builtin: true, enabled: true, style: 'markdown', wrapInName: false,
+    sections: CHARACTER_SECTIONS,
+    doodleNote: 'Sections become "## Title" headers. Bodies can use short bullet lists.',
+  },
+  {
+    id: 'plain', name: 'Plain prose', builtin: true, enabled: true, style: 'plain', wrapInName: false,
+    sections: [
+      { title: 'Who they are', hint: 'A paragraph or two of natural prose.' },
+      { title: 'How they act', hint: 'Behaviour, habits and voice, in prose.' },
+      { title: 'Their world', hint: 'History and people, in prose.' },
+    ],
+    doodleNote: 'Write flowing prose paragraphs. Section titles are only labels for organising and are not printed.',
+  },
+  {
+    id: 'brackets', name: 'Bracketed traits', builtin: true, enabled: false, style: 'brackets', wrapInName: false,
+    sections: CHARACTER_SECTIONS,
+    doodleNote: 'Each section becomes one bracketed line like [Title: trait; trait; trait]. Keep items short and separated by semicolons.',
+  },
+]
 
-export interface Wrap {
-  id: string
-  title: string
-  createdAt: number
-  year: number
-  scope: Scope
-  scopeName: string
-  depth: Depth
-  host: WrapHost
-  stats: WrapStats
-  slides: RenderedSlide[]
-  /** Chats the wrap talks about; Expose me works on these. */
-  chats: Array<{ id: string; name: string; characterName: string }>
-  tokensUsed: number
-}
-
-export interface WrapSummary {
-  id: string
-  title: string
-  createdAt: number
-  year: number
-  depth: Depth
-  hostName: string
-  hostEmoji: string
-  scopeName: string
-}
-
-// ---------- quote of the year ----------
-
-const QUOTE_MARK = /^[ \t]*[*_]*[ \t]*quote[ \t]*[*_]*[ \t]*:[ \t]*[*_]*[ \t]*/im
-const SPEAKER = /^\s*(?:[—–]|-{1,2})\s*([^\s.,!?;:—–\n"“”][^.,!?;:—–\n"“”]{0,38}?)(?=\s*[.,!?;:]|\s*\n|\s*$)/
-
-function tidy(t: string) {
-  return t.replace(/^[\s.,;:!]+/, '').replace(/\n{3,}/g, '\n\n').trim()
-}
-
-/**
- * Split the quotes slide into the quote (shown on the panel), who said it,
- * and the host's reaction (shown in the bubble). Handles the QUOTE line being
- * on its own line or run together with the reaction.
- */
-export function splitQuote(text: string): { text: string; quote?: string; quoteBy?: string } {
-  const mark = text.match(QUOTE_MARK)
-  if (mark && mark.index !== undefined) {
-    const before = text.slice(0, mark.index)
-    const after = text.slice(mark.index + mark[0].length)
-    const q = after.match(/^["“]([\s\S]+?)["”]/)
-    if (q) {
-      let end = q[0].length
-      let by: string | undefined
-      const sp = after.slice(end).match(SPEAKER)
-      if (sp) {
-        by = sp[1].replace(/[*_]/g, '').trim()
-        end += sp[0].length
-      }
-      const reaction = tidy(before + ' ' + after.slice(end))
-      return { quote: q[1].trim().slice(0, 300), quoteBy: by, text: reaction || q[1].trim() }
-    }
-    // Unquoted: the rest of the line is the quote, maybe ending in "— Name".
-    const nl = after.indexOf('\n')
-    const line = nl >= 0 ? after.slice(0, nl) : after
-    const rest = nl >= 0 ? after.slice(nl + 1) : ''
-    const dash = line.match(/^([\s\S]+?)\s+[—–]\s+([^—–]{1,40})$/)
-    const quote = (dash ? dash[1] : line).trim()
-    if (!quote) return { text }
-    return { quote: quote.slice(0, 300), quoteBy: dash?.[2].trim(), text: tidy(before + '\n' + rest) || quote }
+export function mergeFormats(stored: unknown): Format[] {
+  const list: Format[] = Array.isArray(stored) ? (stored as Format[]) : []
+  const byId = new Map(list.filter(f => f && typeof f.id === 'string').map(f => [f.id, f]))
+  const out: Format[] = BUILTIN_FORMATS.map(b => {
+    const s = byId.get(b.id)
+    return s ? { ...b, enabled: s.enabled !== false } : { ...b }
+  })
+  for (const f of list) {
+    if (!f || typeof f.id !== 'string' || BUILTIN_FORMATS.some(b => b.id === f.id)) continue
+    out.push({
+      id: f.id,
+      name: typeof f.name === 'string' && f.name.trim() ? f.name : 'Custom format',
+      builtin: false,
+      enabled: f.enabled !== false,
+      style: pick(f.style, ['xml', 'markdown', 'plain', 'brackets'] as const, 'markdown'),
+      wrapInName: !!f.wrapInName,
+      sections: Array.isArray(f.sections) ? f.sections.filter(s => s && typeof s.title === 'string').map(s => ({ title: s.title, hint: typeof s.hint === 'string' ? s.hint : '' })) : [],
+      doodleNote: typeof f.doodleNote === 'string' ? f.doodleNote : '',
+    })
   }
-  // No QUOTE line: use the first quoted passage, leave the text as it is.
-  const m = text.match(/["“]([^"”]{6,240})["”]/)
-  if (!m) return { text }
-  const sp = text.slice((m.index || 0) + m[0].length).match(/^\s*[—–-]\s*([A-Z][\w']*(?:\s[A-Z][\w']*)?)/)
-  return { text, quote: m[1].trim(), quoteBy: sp ? sp[1].trim() : undefined }
+  return out
 }
 
-/** Lumiverse avatar URL for a character (same origin as the app). */
+export function slugTag(s: string) {
+  return s.trim().replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'section'
+}
+
+export function compileDescription(p: Project, format: Format | undefined): string {
+  if (p.descriptionMode === 'raw') return p.rawDescription.trim()
+  const style = format?.style ?? 'markdown'
+  const name = p.card.name.trim()
+  const filled = p.sections.filter(s => s.body.trim())
+  if (!filled.length) return ''
+  let parts: string[]
+  if (style === 'xml') {
+    const base = name ? name.replace(/\s+/g, '') : 'character'
+    parts = filled.map(s => {
+      const tag = `${base}_${slugTag(s.title)}`
+      return `<${tag}>\n${s.body.trim()}\n</${tag}>`
+    })
+    const body = parts.join('\n\n')
+    return format?.wrapInName ? `<${base}>\n${body}\n</${base}>` : body
+  }
+  if (style === 'markdown') parts = filled.map(s => `## ${s.title.trim() || 'Untitled'}\n${s.body.trim()}`)
+  else if (style === 'brackets') parts = filled.map(s => `[${s.title.trim() || 'Untitled'}: ${s.body.trim().replace(/\s*\n+\s*/g, '; ')}]`)
+  else parts = filled.map(s => s.body.trim())
+  const body = parts.join('\n\n')
+  if (format?.wrapInName && name) return style === 'markdown' ? `# ${name}\n\n${body}` : body
+  return body
+}
+
+/** Split an existing description into sections by tags or headers. Text with no structure stays as one section. */
+export function splitDescription(text: string, newId: () => string): Section[] {
+  const t = text.replace(/\r\n?/g, '\n').trim()
+  if (!t) return []
+  const tagRx = /<([A-Za-z0-9_.\-]+)>\n?([\s\S]*?)\n?<\/\1>/g
+  let inner = t
+  const outer = t.match(/^<([A-Za-z0-9_.\-]+)>\n([\s\S]*)\n<\/\1>$/)
+  if (outer && /<[A-Za-z0-9_.\-]+>/.test(outer[2])) inner = outer[2]
+  const tagged = [...inner.matchAll(tagRx)]
+  if (tagged.length >= 2) {
+    return tagged.map(m => {
+      const raw = m[1].split('_').slice(m[1].includes('_') ? 1 : 0).join(' ') || m[1]
+      return { id: newId(), title: raw.replace(/\b\w/g, c => c.toUpperCase()), body: m[2].trim() }
+    })
+  }
+  const headRx = /^(#{1,4})\s+(.+)$/gm
+  const heads = [...t.matchAll(headRx)]
+  if (heads.length >= 2) {
+    const out: Section[] = []
+    const pre = t.slice(0, heads[0].index).trim()
+    if (pre) out.push({ id: newId(), title: 'Intro', body: pre })
+    heads.forEach((m, i) => {
+      const start = (m.index ?? 0) + m[0].length
+      const end = i + 1 < heads.length ? heads[i + 1].index ?? t.length : t.length
+      out.push({ id: newId(), title: m[2].trim(), body: t.slice(start, end).trim() })
+    })
+    return out
+  }
+  return [{ id: newId(), title: 'Description', body: t }]
+}
+
+// ---------- lore ----------
+
+export interface LoreTemplate {
+  id: string
+  label: string
+  skeleton: string
+}
+
+export const LORE_TEMPLATES: LoreTemplate[] = [
+  { id: 'blank', label: 'Blank', skeleton: '' },
+  { id: 'character', label: 'Character', skeleton: 'Who they are:\nWhat they want:\nHow they act around others:\nHow they talk:' },
+  { id: 'location', label: 'Location', skeleton: 'What it is:\nWhat it feels like (sound, smell, light):\nWho is usually here:\nWays in and out:' },
+  { id: 'item', label: 'Item', skeleton: 'What it is:\nWhat it does:\nLimits and costs:\nWho wants it:' },
+  { id: 'faction', label: 'Group', skeleton: 'What they are:\nWhat they want:\nHow they operate:\nHow they treat outsiders:' },
+  { id: 'event', label: 'Event', skeleton: 'What happened:\nWhat people say happened:\nWhat is different now because of it:' },
+  { id: 'concept', label: 'Concept', skeleton: 'What it is:\nHow it works:\nRules and limits:\nWhat it looks like in a scene:' },
+]
+
+export const LORE_POSITIONS: Array<[number, string]> = [
+  [0, 'Before character definitions'],
+  [1, 'After character definitions'],
+  [2, "Before Author's Note"],
+  [3, "After Author's Note"],
+  [4, 'At chat depth'],
+  [5, 'Before example messages'],
+  [6, 'After example messages'],
+]
+
+export const SELECTIVE_LOGIC: Array<[number, string]> = [
+  [0, 'AND ANY'],
+  [3, 'AND ALL'],
+  [2, 'NOT ANY'],
+  [1, 'NOT ALL'],
+]
+
+export function blankEntry(id: string, template = 'blank', title = ''): LoreEntry {
+  const t = LORE_TEMPLATES.find(x => x.id === template) ?? LORE_TEMPLATES[0]
+  return {
+    id, template: t.id, title, keys: '', secondary: '', content: t.skeleton,
+    constant: false, disabled: false, position: 0, depth: 4, order: 100, probability: 100,
+    selectiveLogic: 0, caseSensitive: false, wholeWords: true, remoteId: null,
+  }
+}
+
+export function splitKeys(s: string) {
+  return [...new Set(s.split(/[,\n]/).map(x => x.trim()).filter(Boolean))]
+}
+
+// ---------- projects ----------
+
+export function blankCard(): CardFields {
+  return {
+    name: '', personality: '', scenario: '', first_mes: '', greetings: [], mes_example: '',
+    creator_notes: '', system_prompt: '', post_history_instructions: '', tags: '', creator: '', character_version: '',
+  }
+}
+
+export function blankProject(id: string, name: string, format: Format | undefined, newId: () => string): Project {
+  const now = Date.now()
+  return {
+    id, name: name || 'Untitled project', createdAt: now, updatedAt: now,
+    mode: 'new', characterId: null, characterName: '',
+    formatId: format?.id ?? 'xml',
+    descriptionMode: 'sections', rawDescription: '',
+    sections: (format?.sections ?? CHARACTER_SECTIONS).map(s => ({ id: newId(), title: s.title, body: '' })),
+    card: blankCard(),
+    lore: { name: '', worldBookId: null, linkToCharacter: true, entries: [] },
+    avatar: null, instructions: '', sessionIds: [], defaultSessionId: null,
+    comments: [], proposals: [], feedback: [], lastApplied: null,
+  }
+}
+
+export function summarizeProject(p: Project): ProjectSummary {
+  return {
+    id: p.id, name: p.name, updatedAt: p.updatedAt, mode: p.mode,
+    characterName: p.card.name || p.characterName,
+    sectionCount: p.sections.filter(s => s.body.trim()).length,
+    entryCount: p.lore.entries.length,
+  }
+}
+
+// ---------- targets ----------
+// A target names one editable text in a project: section:<id>:body, card:<field>,
+// greeting:<id>, lore:<id>:<field>, lorebook:name, project:raw, project:instructions.
+
+export const CARD_TEXT_FIELDS: Array<[keyof CardFields, string]> = [
+  ['name', 'Name'],
+  ['personality', 'Personality summary'],
+  ['scenario', 'Scenario'],
+  ['first_mes', 'First message'],
+  ['mes_example', 'Example dialogue'],
+  ['creator_notes', 'Creator notes'],
+  ['system_prompt', 'System prompt'],
+  ['post_history_instructions', 'Post-history instructions'],
+  ['tags', 'Tags'],
+  ['creator', 'Creator'],
+  ['character_version', 'Version'],
+]
+
+export const LORE_TEXT_FIELDS = ['title', 'keys', 'secondary', 'content'] as const
+
+export function readTarget(p: Project, target: string): string | null {
+  const [kind, a, b] = target.split(':')
+  if (kind === 'section') {
+    const s = p.sections.find(x => x.id === a)
+    if (!s) return null
+    return b === 'title' ? s.title : s.body
+  }
+  if (kind === 'card') {
+    if (!CARD_TEXT_FIELDS.some(([k]) => k === a)) return null
+    return String((p.card as any)[a] ?? '')
+  }
+  if (kind === 'greeting') return p.card.greetings.find(g => g.id === a)?.text ?? null
+  if (kind === 'lore') {
+    const e = p.lore.entries.find(x => x.id === a)
+    if (!e || !(LORE_TEXT_FIELDS as readonly string[]).includes(b)) return null
+    return (e as any)[b] as string
+  }
+  if (kind === 'lorebook' && a === 'name') return p.lore.name
+  if (kind === 'project') {
+    if (a === 'raw') return p.rawDescription
+    if (a === 'instructions') return p.instructions
+    if (a === 'name') return p.name
+  }
+  return null
+}
+
+export function writeTarget(p: Project, target: string, value: string): boolean {
+  const [kind, a, b] = target.split(':')
+  if (kind === 'section') {
+    const s = p.sections.find(x => x.id === a)
+    if (!s) return false
+    if (b === 'title') s.title = value
+    else s.body = value
+    return true
+  }
+  if (kind === 'card') {
+    if (!CARD_TEXT_FIELDS.some(([k]) => k === a)) return false
+    ;(p.card as any)[a] = value
+    return true
+  }
+  if (kind === 'greeting') {
+    const g = p.card.greetings.find(x => x.id === a)
+    if (!g) return false
+    g.text = value
+    return true
+  }
+  if (kind === 'lore') {
+    const e = p.lore.entries.find(x => x.id === a)
+    if (!e || !(LORE_TEXT_FIELDS as readonly string[]).includes(b)) return false
+    ;(e as any)[b] = value
+    return true
+  }
+  if (kind === 'lorebook' && a === 'name') { p.lore.name = value; return true }
+  if (kind === 'project') {
+    if (a === 'raw') { p.rawDescription = value; return true }
+    if (a === 'instructions') { p.instructions = value; return true }
+    if (a === 'name') { p.name = value || 'Untitled project'; return true }
+  }
+  return false
+}
+
+export function targetLabel(p: Project | null, target: string): string {
+  const [kind, a, b] = target.split(':')
+  if (kind === 'section') {
+    const s = p?.sections.find(x => x.id === a)
+    const name = s ? s.title || 'Untitled section' : 'Removed section'
+    if (b === 'title') return `${name} (title)`
+    return b ? name : `Section: ${name}`
+  }
+  if (kind === 'card') return CARD_TEXT_FIELDS.find(([k]) => k === a)?.[1] ?? a
+  if (kind === 'greeting') {
+    const i = p?.card.greetings.findIndex(g => g.id === a) ?? -1
+    return i >= 0 ? `Alternate greeting ${i + 1}` : 'Alternate greeting'
+  }
+  if (kind === 'lore') {
+    const e = p?.lore.entries.find(x => x.id === a)
+    const name = e ? e.title || 'Untitled entry' : 'Removed entry'
+    if (!b) return `Lore entry: ${name}`
+    const f = b === 'keys' ? 'keywords' : b === 'secondary' ? 'secondary keywords' : b === 'content' ? '' : b
+    return f ? `${name} (${f})` : name
+  }
+  if (kind === 'lorebook') return 'Lorebook name'
+  if (kind === 'project') return a === 'raw' ? 'Description (raw)' : a === 'instructions' ? 'Project instructions' : a === 'name' ? 'Project name' : a === 'format' ? 'Format' : a === 'avatar' ? 'Avatar' : a === 'mode' ? 'Mode' : 'Project'
+  if (kind === 'lorefield') return 'Lore entry setting'
+  if (kind === 'out') {
+    if (a === 'lore') return 'Lorebook (output)'
+    const l = COMPILED_LABELS.find(([k]) => k === a)?.[1]
+    return l ? `${l} (output)` : 'Output'
+  }
+  return target
+}
+
+// ---------- compile ----------
+
+export interface CompiledCard {
+  name: string
+  description: string
+  personality: string
+  scenario: string
+  first_mes: string
+  alternate_greetings: string[]
+  mes_example: string
+  creator_notes: string
+  system_prompt: string
+  post_history_instructions: string
+  tags: string[]
+  creator: string
+  character_version: string
+}
+
+export function compileCard(p: Project, format: Format | undefined): CompiledCard {
+  const c = p.card
+  return {
+    name: c.name.trim(),
+    description: compileDescription(p, format),
+    personality: c.personality.trim(),
+    scenario: c.scenario.trim(),
+    first_mes: c.first_mes.trim(),
+    alternate_greetings: c.greetings.map(g => g.text.trim()).filter(Boolean),
+    mes_example: c.mes_example.trim(),
+    creator_notes: c.creator_notes.trim(),
+    system_prompt: c.system_prompt.trim(),
+    post_history_instructions: c.post_history_instructions.trim(),
+    tags: splitKeys(c.tags),
+    creator: c.creator.trim(),
+    character_version: c.character_version.trim(),
+  }
+}
+
+export const COMPILED_LABELS: Array<[keyof CompiledCard, string]> = [
+  ['name', 'Name'],
+  ['description', 'Description'],
+  ['personality', 'Personality summary'],
+  ['scenario', 'Scenario'],
+  ['first_mes', 'First message'],
+  ['alternate_greetings', 'Alternate greetings'],
+  ['mes_example', 'Example dialogue'],
+  ['creator_notes', 'Creator notes'],
+  ['system_prompt', 'System prompt'],
+  ['post_history_instructions', 'Post-history instructions'],
+  ['tags', 'Tags'],
+  ['creator', 'Creator'],
+  ['character_version', 'Version'],
+]
+
+export function compiledValue(c: CompiledCard, k: keyof CompiledCard): string {
+  const v = c[k]
+  return Array.isArray(v) ? (k === 'tags' ? v.join(', ') : v.join('\n\n---\n\n')) : v
+}
+
+export function compileMarkdown(p: Project, format: Format | undefined): string {
+  const c = compileCard(p, format)
+  const out: string[] = [`# ${c.name || p.name}`]
+  for (const [k, label] of COMPILED_LABELS) {
+    if (k === 'name') continue
+    const v = compiledValue(c, k)
+    if (v.trim()) out.push(`## ${label}\n\n${v}`)
+  }
+  if (p.lore.entries.length) {
+    out.push(`## Lorebook${p.lore.name ? `: ${p.lore.name}` : ''}`)
+    for (const e of p.lore.entries) {
+      out.push(`### ${e.title || 'Untitled entry'}\n\nKeywords: ${splitKeys(e.keys).join(', ') || (e.constant ? '(always on)' : '(none)')}\n\n${e.content.trim()}`)
+    }
+  }
+  return out.join('\n\n') + '\n'
+}
+
+// ---------- tokens ----------
+
+export function estTokens(s: string): number {
+  if (!s) return 0
+  const words = (s.match(/\S+/g) || []).length
+  return Math.max(Math.round(s.length / 4), Math.round(words * 1.15))
+}
+
+export function fmtTok(n: number) {
+  return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n)
+}
+
+// ---------- chips ----------
+// Local suggestions only. A chip never calls a model, it only pre-fills Doodle's composer.
+
+export interface Chip {
+  label: string
+  draft: string
+  quiet?: boolean
+}
+
+export function suggestChip(p: Project, target: string, budget: number | null): Chip | null {
+  const text = readTarget(p, target) ?? ''
+  const label = targetLabel(p, target)
+  const [kind, , field] = target.split(':')
+  const trimmed = text.trim()
+  if (kind === 'lore' && field === 'keys') {
+    const e = p.lore.entries.find(x => x.id === target.split(':')[1])
+    if (e && !trimmed && !e.constant) return { label: 'Suggest keywords', draft: `Suggest trigger keywords for the "${e.title || 'untitled'}" lore entry.`, quiet: true }
+    return null
+  }
+  if (kind === 'card' && field === undefined && target === 'card:first_mes' && !trimmed) {
+    return { label: 'Write a greeting', draft: 'Draft a first message for this character.', quiet: true }
+  }
+  if (!trimmed) {
+    if (kind === 'section' || kind === 'lore' || target === 'card:scenario') return { label: 'Draft with Doodle', draft: `Draft the ${label} part.`, quiet: true }
+    return null
+  }
+  if (target === 'project:raw' && (/^#{1,4}\s/m.test(trimmed) || /<[A-Za-z0-9_]+>/.test(trimmed))) {
+    return { label: 'Sort into sections', draft: 'Sort the raw description into sections for the current format. Keep the wording.' }
+  }
+  const t = estTokens(trimmed)
+  const limit = budget ? Math.max(150, Math.round(budget / 4)) : 450
+  if (t > limit) return { label: `Trim (${fmtTok(t)} tokens)`, draft: `Tighten the ${label} part. Keep every fact, cut repetition.` }
+  const words = trimmed.split(/[,\n;]/).map(x => x.trim()).filter(Boolean)
+  if (kind === 'section' && words.length >= 4 && words.every(w => w.split(/\s+/).length <= 2)) {
+    return { label: 'Traits → behaviour', draft: `Turn the traits in ${label} into concrete behaviour: when X happens, they do Y.` }
+  }
+  return null
+}
+
+// ---------- ids ----------
+
+export function uid(prefix = '') {
+  return prefix + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4)
+}
+
 export function characterAvatarUrl(id: string, imageId?: string | null, size: 'sm' | 'lg' = 'sm') {
   if (!id) return null
   return imageId ? `/api/v1/images/${imageId}?size=${size}` : `/api/v1/characters/${id}/avatar?size=${size}`
-}
-
-export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-
-export function hourLabel(h: number) {
-  const hr = ((h % 24) + 24) % 24
-  if (hr === 0) return 'midnight'
-  if (hr === 12) return 'noon'
-  return hr < 12 ? `${hr} AM` : `${hr - 12} PM`
-}
-
-export function fmt(n: number) {
-  return Math.round(n || 0).toLocaleString('en-US')
-}
-
-/** Fill {{name}} macros; unknown ones are left alone. */
-export function fillMacros(template: string, vars: Record<string, string>) {
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key) => (key in vars ? vars[key] : m))
-}
-
-/** Values the built-in lines and prompts can use. */
-export function statVars(stats: WrapStats, user: string, host: string): Record<string, string> {
-  const t = stats.totals
-  const top = stats.topCharacters[0]
-  const novels = t.userWords / 90000
-  return {
-    user,
-    host,
-    year: String(stats.year),
-    nextYear: String(stats.year + 1),
-    messages: fmt(t.messages),
-    userMessages: fmt(t.userMessages),
-    words: fmt(t.userWords),
-    aiWords: fmt(t.aiWords),
-    novels: novels >= 1 ? novels.toFixed(1) : novels.toFixed(2),
-    chats: fmt(t.chats),
-    newChats: fmt(t.newChats),
-    characters: fmt(t.characters),
-    top1: top?.name || 'nobody',
-    top1Messages: fmt(top?.messages || 0),
-    top1Chats: fmt(top?.chats || 0),
-    top1Share: top && t.messages ? String(Math.round((top.messages / t.messages) * 100)) : '0',
-    topCount: String(stats.topCharacters.length),
-    longestChat: stats.longestChat?.name || 'none',
-    longestChatChar: stats.longestChat?.characterName || 'nobody',
-    longestChatMessages: fmt(stats.longestChat?.messages || 0),
-    month: MONTHS[stats.busiestMonth] || 'December',
-    weekday: WEEKDAYS[stats.busiestWeekday] || 'Saturday',
-    hour: hourLabel(stats.busiestHour),
-    nightPct: String(stats.nightOwlPct),
-    streak: fmt(stats.streak.days),
-    activeDays: fmt(t.activeDays),
-    swipes: fmt(t.swipes),
-    rerollChat: stats.mostRerolledChat?.name || 'none',
-    rerollChar: stats.mostRerolledChat?.characterName || 'nobody',
-    rerollChatSwipes: fmt(stats.mostRerolledChat?.swipes || 0),
-    maxSwipes: fmt(stats.mostSwipedMessage?.swipes || 0),
-    persona: stats.personas[0]?.name || user,
-    personaCount: String(stats.personas.length),
-    word1: stats.topWords[0]?.word || '...',
-    word2: stats.topWords[1]?.word || '...',
-    word3: stats.topWords[2]?.word || '...',
-    theirWord: stats.theirWords[0]?.word || '...',
-    archetype: stats.archetype.name,
-    archetypeBlurb: stats.archetype.blurb,
-    avgUserWords: fmt(stats.avgUserWords),
-  }
 }

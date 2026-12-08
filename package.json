@@ -1,6 +1,6 @@
 {
-  "name": "lumiwrap",
-  "version": "0.3.1",
+  "name": "lumisheet",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,9 @@
     "build": "bun run typecheck && bun run build:backend && bun run build:frontend"
   },
   "devDependencies": {
-    "lumiverse-spindle-types": "0.6.80",
-    "typescript": "^5.5.0"
+    "@types/diff": "^7.0.2",
+    "diff": "^9.0.0",
+    "lumiverse-spindle-types": "^0.6.84",
+    "typescript": "^7.0.2"
   }
 }

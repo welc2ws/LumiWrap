@@ -1,16 +1,17 @@
 {
-  "version": "0.3.1",
-  "name": "Lumiwrap",
-  "identifier": "lumiwrap",
+  "version": "0.1.0",
+  "name": "LumiSheet",
+  "identifier": "lumisheet",
   "author": "welc2ws",
-  "homepage": "https://github.com/welc2ws/lumiwrap",
-  "description": "Your year in Lumiverse, wrapped. A Christmas and New Year recap of your roleplay, read to you by a host of your choice. You pick what gets scanned and see the token cost first.",
+  "homepage": "",
+  "description": "",
   "permissions": [
     "generation",
     "characters",
     "chats",
     "chat_mutation",
-    "personas",
+    "world_books",
+    "images",
     "app_manipulation"
   ],
   "entry_backend": "dist/backend.js",

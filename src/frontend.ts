@@ -1,1151 +1,1772 @@
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types'
 import {
-  DEFAULT_CHARACTER_HOST_PROMPT,
-  DEFAULT_HOSTS,
-  DEFAULT_SLIDES,
-  fmt,
-  type Depth,
-  type Estimate,
-  type Host,
-  type PickedChat,
+  CARD_TEXT_FIELDS,
+  COMPILED_LABELS,
+  LORE_POSITIONS,
+  LORE_TEMPLATES,
+  SAMPLER_DEFS,
+  SELECTIVE_LOGIC,
+  characterAvatarUrl,
+  compileCard,
+  compiledValue,
+  estTokens,
+  fmtTok,
+  readTarget,
+  splitKeys,
+  suggestChip,
+  targetLabel,
+  uid,
+  writeTarget,
+  type Change,
+  type Comment,
+  type DoodleMessage,
+  type Format,
+  type Project,
+  type ProjectSummary,
+  type Proposal,
+  type Session,
+  type SessionSummary,
   type Settings,
-  type SlideDef,
-  type Wrap,
-  type WrapStats,
-  type WrapSummary,
 } from './shared'
-import { STYLES } from './styles'
-import { avatar, esc, openPlayer, type PlayerHandle } from './player'
+import { STYLES } from './ui/styles'
+import { I, bytesToBase64, clockTime, dayLabel, diffHtml, esc, fmtBytes, md, timeAgo } from './ui/util'
 
-const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="9" width="17" height="11.5" rx="1.6"/><path d="M2.5 9h19V6.8a.8.8 0 0 0-.8-.8H3.3a.8.8 0 0 0-.8.8z"/><path d="M12 6v14.5"/><path d="M12 6c-1.2-2.6-4.6-3.4-5.2-1.6C6.2 6.2 9.6 6.4 12 6zM12 6c1.2-2.6 4.6-3.4 5.2-1.6.6 1.8-2.8 2-5.2 1.6z"/></svg>`
+type Tab = 'sheet' | 'lore' | 'output' | 'doodle' | 'history'
+type Overlay =
+  | { kind: 'projects' }
+  | { kind: 'picker'; mode: 'edit' | 'new'; search: string; results: any[] | null; withLore: boolean; total: number }
+  | { kind: 'books'; results: any[] | null }
+  | { kind: 'pin'; results: any[] | null; chat: any | null; length: number | null; from: number; to: number; onlyCard: boolean }
+  | { kind: 'apply'; preview: any | null; busy: boolean; fields: Set<string>; lore: boolean; avatar: boolean; deleteRemote: Set<string>; note: string }
+  | { kind: 'settings'; section: string }
+  | { kind: 'format'; draft: Format }
+  | { kind: 'prompt'; text: string | null }
+  | { kind: 'instructions' }
+  | { kind: 'export' }
 
-const GIFT = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="9.5" width="17" height="11" rx="1.6" fill="currentColor"/><rect x="2.5" y="6.5" width="19" height="3.6" rx=".9" fill="currentColor" opacity=".85"/><rect x="10.6" y="6.5" width="2.8" height="14" fill="#f3d27a"/><path d="M12 6.6c-1.3-2.7-4.8-3.5-5.4-1.6-.6 1.9 3 2.1 5.4 1.6zM12 6.6c1.3-2.7 4.8-3.5 5.4-1.6.6 1.9-3 2.1-5.4 1.6z" fill="#f3d27a"/></svg>`
-
-const SNOWFLAKE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7"/><path d="m9.5 3.5 2.5 2 2.5-2M9.5 20.5l2.5-2 2.5 2M4 10.2l3-.6-1-2.9M20 13.8l-3 .6 1 2.9M4 13.8l3 .6-1 2.9M20 10.2l-3-.6 1-2.9"/></svg>`
-const CHEVRON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`
-const PLAY = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>`
-const TRASH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.8h6V7M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7"/></svg>`
-const PENCIL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>`
-const UPLOAD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>`
-
-type View = 'wrap' | 'library' | 'slides' | 'hosts' | 'settings'
-
-const DEPTHS: Array<{ id: Depth; icon: string; label: string; hint: string; cost: string }> = [
-  { id: 'stats', icon: '❄️', label: 'Stats', hint: 'Counts everything on your machine. Nothing is sent to a model.', cost: 'Free' },
-  { id: 'highlights', icon: '✨', label: 'Highlights + stats', hint: 'A small sample from your top chats, so the host can quote you.', cost: 'Small' },
-  { id: 'deep', icon: '🔍', label: 'Deep + everything', hint: 'Summarizes each picked chat. Summaries are cached for next time.', cost: 'Most' },
-]
-
-const NEEDS_LABEL: Record<Depth, string> = { stats: 'Stats', highlights: 'Highlights+', deep: 'Deep' }
-const DEPTH_LABEL: Record<Depth, string> = { stats: 'Stats', highlights: 'Highlights', deep: 'Deep' }
-
-const PERMISSION_LABEL: Record<string, string> = {
-  generation: 'Generation (connections and host lines)',
-  characters: 'Characters',
-  chats: 'Chats',
-  chat_mutation: 'Chat mutation (reading messages; Lumiwrap never edits them)',
-  personas: 'Personas',
-}
-
-function timeAgo(ts: number) {
-  const s = Math.max(0, (Date.now() - ts) / 1000)
-  if (s < 60) return 'just now'
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
-  return new Date(ts).toLocaleDateString()
-}
-
-/** Shrink an uploaded image so it stores comfortably. */
-function readImage(file: File, maxSide = 720): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) return reject(new Error('Pick an image file.'))
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error("Couldn't read that file."))
-    reader.onload = () => {
-      const img = new Image()
-      img.onerror = () => reject(new Error("Couldn't open that image."))
-      img.onload = () => {
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
-        const w = Math.max(1, Math.round(img.width * scale))
-        const h = Math.max(1, Math.round(img.height * scale))
-        const canvas = document.createElement('canvas')
-        canvas.width = w
-        canvas.height = h
-        canvas.getContext('2d')!.drawImage(img, 0, 0, w, h)
-        let url = canvas.toDataURL('image/webp', 0.88)
-        if (!url.startsWith('data:image/webp')) url = canvas.toDataURL('image/png')
-        resolve(url)
-      }
-      img.src = String(reader.result)
-    }
-    reader.readAsDataURL(file)
-  })
-}
+interface Approval { id: string; sessionId: string; tool: string; summary: string }
 
 export function setup(ctx: SpindleFrontendContext) {
   const removeStyle = ctx.dom.addStyle(STYLES)
-
   const tab = ctx.ui.registerDrawerTab({
-    id: 'lumiwrap',
-    title: 'Lumiwrap',
-    shortName: 'Wrap',
-    description: 'Your year in Lumiverse, wrapped',
-    keywords: ['wrapped', 'recap', 'year', 'stats', 'christmas', 'new year'],
-    iconSvg: ICON,
+    id: 'lumisheet',
+    title: 'LumiSheet',
+    shortName: 'Sheet',
+    iconSvg: I.logo,
   })
+  const root = document.createElement('div')
+  root.className = 'ls'
+  tab.root.appendChild(root)
+  const toastEl = document.createElement('div')
+  toastEl.className = 'ls-toast'
+  toastEl.setAttribute('role', 'status')
+  toastEl.setAttribute('aria-live', 'polite')
 
-  const root = tab.root
-  const thisYear = new Date().getFullYear()
-
-  root.innerHTML = `
-    <div class="lw">
-      <header class="lw-head">
-        <span class="lw-logo">${GIFT}</span>
-        <div class="lw-head-text">
-          <div class="lw-title">Lumiwrap</div>
-          <div class="lw-tagline">That's a wrap!</div>
-        </div>
-      </header>
-
-      <nav class="lw-nav">
-        <button data-view="wrap" class="active">Wrap</button>
-        <button data-view="library">Library</button>
-        <button data-view="slides">Slides</button>
-        <button data-view="hosts">Hosts</button>
-        <button data-view="settings">Settings</button>
-      </nav>
-
-      <div class="lw-banner" data-el="banner" hidden></div>
-
-      <section data-panel="wrap">
-        <div class="lw-card">
-          <div class="lw-step"><span class="lw-ornament">1</span>Your year</div>
-          <div class="lw-yearrow">
-            <button class="lw-round" data-el="year-down" aria-label="Previous year">‹</button>
-            <input data-el="year" class="lw-year" type="number" min="2020" max="2100" value="${thisYear}" aria-label="Year">
-            <button class="lw-round" data-el="year-up" aria-label="Next year">›</button>
-          </div>
-          <div class="lw-seg" data-el="scope">
-            <button data-scope="all" class="on">Everything</button>
-            <button data-scope="pick">Pick characters</button>
-          </div>
-          <div class="lw-pickwrap" data-el="char-wrap" hidden>
-            <div class="lw-cp" data-el="char-picker"></div>
-            <label class="lw-field"><span>Name this Wrapped (optional)</span><input type="text" data-el="label" maxlength="60" placeholder="e.g. Dream SMP"></label>
-          </div>
-        </div>
-
-        <div class="lw-card">
-          <div class="lw-step"><span class="lw-ornament">2</span>How much to read</div>
-          <div class="lw-depths" data-el="depths">
-            ${DEPTHS.map(
-              d => `<button class="lw-depth${d.id === 'stats' ? ' on' : ''}" data-depth="${d.id}">
-                <span class="lw-depth-icon">${d.icon}</span>
-                <span class="lw-depth-text"><b>${d.label}</b><small>${d.hint}</small></span>
-                <span class="lw-tag lw-tag-${d.id}">${d.cost}</span>
-              </button>`,
-            ).join('')}
-          </div>
-        </div>
-
-        <div class="lw-card">
-          <div class="lw-step"><span class="lw-ornament">3</span>Who reads it to you</div>
-          <div class="lw-hosts" data-el="hosts"></div>
-          <div class="lw-cp" data-el="host-picker" hidden></div>
-        </div>
-
-        <button class="lw-primary" data-el="scan">${SNOWFLAKE}<span>Scan my year</span></button>
-        <div class="lw-progress" data-el="progress" hidden><div class="lw-progress-text" data-el="progress-text"></div><div class="lw-progress-bar"><i data-el="progress-bar"></i></div></div>
-        <div class="lw-status" data-el="status"></div>
-
-        <div class="lw-tagcard" data-el="result" hidden>
-          <div class="lw-tag-hole"></div>
-          <div class="lw-tag-title">To: you · From: ${'<span data-el="from"></span>'}</div>
-          <div class="lw-found" data-el="found"></div>
-          <div data-el="picked-wrap">
-            <div class="lw-sublabel">Chats it will read <small data-el="picked-hint"></small></div>
-            <div class="lw-picked" data-el="picked"></div>
-          </div>
-          <label class="lw-check" data-el="commentary-wrap"><input type="checkbox" data-el="commentary"> Let the host write her own lines (one small call)</label>
-          <div class="lw-cost">
-            <div class="lw-cost-big" data-el="cost-big">–</div>
-            <div class="lw-hint" data-el="cost-detail"></div>
-          </div>
-          <button class="lw-primary" data-el="go">${GIFT}<span>Wrap it!</span></button>
-        </div>
-      </section>
-
-      <section data-panel="library" hidden>
-        <div class="lw-lib" data-el="lib"></div>
-        <button class="lw-danger" data-el="delete-all" hidden>Delete every Lumiwrap</button>
-      </section>
-
-      <section data-panel="slides" hidden>
-        <div class="lw-card">
-          <div class="lw-card-title">Slides</div>
-          <p class="lw-hint">Switch slides on or off, reorder them, and rewrite what the host is told for each one. Prompts are only used when the host writes her own lines. Macros: <code>{{user}}</code> <code>{{year}}</code> <code>{{nextYear}}</code> <code>{{top1}}</code> <code>{{words}}</code> and more.</p>
-          <div class="lw-slides" data-el="slides"></div>
-        </div>
-        <div class="lw-row">
-          <button class="lw-primary lw-slim lw-grow" data-el="slides-save">Save slides</button>
-          <button class="lw-ghost" data-el="slides-reset">Reset</button>
-        </div>
-      </section>
-
-      <section data-panel="hosts" hidden>
-        <div class="lw-host-eds" data-el="host-editors"></div>
-        <div class="lw-card">
-          <div class="lw-card-title">Character host add-on</div>
-          <p class="lw-hint">Added when a character from your library hosts, so they stay in character. Macros: <code>{{char}}</code> <code>{{user}}</code> <code>{{year}}</code>.</p>
-          <textarea data-el="charprompt" rows="7"></textarea>
-        </div>
-        <div class="lw-row">
-          <button class="lw-primary lw-slim lw-grow" data-el="hosts-save">Save hosts</button>
-          <button class="lw-ghost" data-el="hosts-reset">Reset all</button>
-        </div>
-        <div class="lw-status" data-el="hosts-status"></div>
-        <input type="file" accept="image/*" data-el="file" hidden>
-      </section>
-
-      <section data-panel="settings" hidden>
-        <div class="lw-card">
-          <div class="lw-card-title">Connection</div>
-          <div class="lw-conn-row">
-            <select data-el="s-conn"></select>
-            <button class="lw-round" data-el="s-refresh" title="Reload connections" aria-label="Reload connections">↻</button>
-          </div>
-          <p class="lw-hint" data-el="s-conn-hint">Point this at your sidecar or a cheap model to keep costs down.</p>
-          <label class="lw-check"><input data-el="s-noreason" type="checkbox"> Turn off thinking for Lumiwrap calls (cheaper and faster)</label>
-        </div>
-
-        <div class="lw-card">
-          <div class="lw-card-title">Samplers</div>
-          <p class="lw-hint">Leave a box empty to use your connection's own setting.</p>
-          <div class="lw-grid2">
-            <label class="lw-field"><span>Temperature</span><input data-el="s-temp" type="number" min="0" max="2" step="0.05"></label>
-            <label class="lw-field"><span>Max tokens</span><input data-el="s-max" type="number" min="64" max="32000" step="1" placeholder="default"></label>
-            <label class="lw-field"><span>Top P</span><input data-el="s-topp" type="number" min="0" max="1" step="0.01" placeholder="default"></label>
-            <label class="lw-field"><span>Top K</span><input data-el="s-topk" type="number" min="0" max="500" step="1" placeholder="default"></label>
-            <label class="lw-field"><span>Min P</span><input data-el="s-minp" type="number" min="0" max="1" step="0.01" placeholder="default"></label>
-            <label class="lw-field"><span>Repetition penalty</span><input data-el="s-rep" type="number" min="0" max="3" step="0.01" placeholder="default"></label>
-            <label class="lw-field"><span>Frequency penalty</span><input data-el="s-freq" type="number" min="-2" max="2" step="0.01" placeholder="default"></label>
-            <label class="lw-field"><span>Presence penalty</span><input data-el="s-pres" type="number" min="-2" max="2" step="0.01" placeholder="default"></label>
-          </div>
-        </div>
-
-        <div class="lw-card">
-          <div class="lw-card-title">What gets picked</div>
-          <p class="lw-hint">Highlights and Deep read the characters with the most chats, then each one's chats with the most messages.</p>
-          <div class="lw-grid2">
-            <label class="lw-field"><span>Top characters</span><input data-el="s-topchars" type="number" min="1" max="10"></label>
-            <label class="lw-field"><span>Chats per character</span><input data-el="s-perchar" type="number" min="1" max="10"></label>
-            <label class="lw-field"><span>Messages per sample</span><input data-el="s-sample" type="number" min="4" max="60"></label>
-            <label class="lw-field"><span>Seconds per slide</span><input data-el="s-secs" type="number" min="3" max="30"></label>
-          </div>
-          <label class="lw-check"><input data-el="s-commentary" type="checkbox"> In Stats mode, let the host write her own lines</label>
-        </div>
-        <button class="lw-primary lw-slim" data-el="s-save">Save settings</button>
-      </section>
-    </div>
-  `
-
-  const $ = <T extends HTMLElement = HTMLElement>(name: string) => root.querySelector(`[data-el="${name}"]`) as T
-  const el = {
-    banner: $('banner'),
-    year: $<HTMLInputElement>('year'),
-    yearDown: $<HTMLButtonElement>('year-down'),
-    yearUp: $<HTMLButtonElement>('year-up'),
-    scope: $('scope'),
-    charWrap: $('char-wrap'),
-    charPicker: $('char-picker'),
-    label: $<HTMLInputElement>('label'),
-    depths: $('depths'),
-    hosts: $('hosts'),
-    hostPicker: $('host-picker'),
-    scan: $<HTMLButtonElement>('scan'),
-    progress: $('progress'),
-    progressText: $('progress-text'),
-    progressBar: $('progress-bar'),
-    status: $('status'),
-    result: $('result'),
-    from: $('from'),
-    found: $('found'),
-    pickedWrap: $('picked-wrap'),
-    pickedHint: $('picked-hint'),
-    picked: $('picked'),
-    commentaryWrap: $('commentary-wrap'),
-    commentary: $<HTMLInputElement>('commentary'),
-    costBig: $('cost-big'),
-    costDetail: $('cost-detail'),
-    go: $<HTMLButtonElement>('go'),
-    lib: $('lib'),
-    deleteAll: $<HTMLButtonElement>('delete-all'),
-    slides: $('slides'),
-    slidesSave: $<HTMLButtonElement>('slides-save'),
-    slidesReset: $<HTMLButtonElement>('slides-reset'),
-    hostEditors: $('host-editors'),
-    charprompt: $<HTMLTextAreaElement>('charprompt'),
-    hostsSave: $<HTMLButtonElement>('hosts-save'),
-    hostsReset: $<HTMLButtonElement>('hosts-reset'),
-    file: $<HTMLInputElement>('file'),
-    hostsStatus: $('hosts-status'),
-    sConn: $<HTMLSelectElement>('s-conn'),
-    sRefresh: $<HTMLButtonElement>('s-refresh'),
-    sConnHint: $('s-conn-hint'),
-    sNoReason: $<HTMLInputElement>('s-noreason'),
-    sTemp: $<HTMLInputElement>('s-temp'),
-    sMax: $<HTMLInputElement>('s-max'),
-    sTopP: $<HTMLInputElement>('s-topp'),
-    sTopK: $<HTMLInputElement>('s-topk'),
-    sMinP: $<HTMLInputElement>('s-minp'),
-    sRep: $<HTMLInputElement>('s-rep'),
-    sFreq: $<HTMLInputElement>('s-freq'),
-    sPres: $<HTMLInputElement>('s-pres'),
-    sTopchars: $<HTMLInputElement>('s-topchars'),
-    sPerchar: $<HTMLInputElement>('s-perchar'),
-    sSample: $<HTMLInputElement>('s-sample'),
-    sSecs: $<HTMLInputElement>('s-secs'),
-    sCommentary: $<HTMLInputElement>('s-commentary'),
-    sSave: $<HTMLButtonElement>('s-save'),
+  const S = {
+    ready: false,
+    version: '',
+    settings: null as Settings | null,
+    defaults: null as { persona: string; body: string } | null,
+    formats: [] as Format[],
+    projects: [] as ProjectSummary[],
+    sessions: [] as SessionSummary[],
+    connections: [] as Array<{ id: string; name: string; model: string; provider: string; isDefault: boolean }>,
+    missing: [] as string[],
+    project: null as Project | null,
+    history: [] as Change[],
+    session: null as Session | null,
+    running: false,
+    tab: 'sheet' as Tab,
+    expanded: false,
+    overlay: null as Overlay | null,
+    approvals: [] as Approval[],
+    composer: { text: '', files: [] as Array<{ name: string; mime: string; data: string; preview?: string }> },
+    openEntries: new Set<string>(),
+    openChanges: new Set<string>(),
+    editingProposal: new Map<string, string>(),
+    commentDraft: null as { target: string; quote: string } | null,
+    showResolved: false,
+    hFilter: 'all' as 'all' | 'you' | 'doodle' | 'apply',
+    hSearch: '',
+    sessionScope: 'project' as 'project' | 'all',
+    armed: null as string | null,
+    menu: null as string | null,
+    storageUsed: null as number | null,
+    askPicks: new Map<string, Set<string>[]>(),
+    error: '' as string,
   }
 
-  // ---------- state ----------
-  let settings: Settings | null = null
-  let characters: Array<{ id: string; name: string; avatar: string | null }> = []
-  let connections: Array<{ id: string; name: string; provider: string; model: string; isDefault: boolean }> = []
-  let sprites: Record<string, string> = {}
-  let initErrors: string[] = []
-  let missing: string[] = []
-  let scope: 'all' | 'pick' = 'all'
-  let pickedChars = new Set<string>()
-  let hostCharId = ''
-  let depth: Depth = 'stats'
-  let hostRef = 'past'
-  let busy = ''
-  let scan: { scanId: string; stats: WrapStats; picked: PickedChat[]; depth: Depth; estimate: Estimate } | null = null
-  let selected = new Set<string>()
-  let library: WrapSummary[] = []
-  let slidesDraft: SlideDef[] = []
-  let player: PlayerHandle | null = null
-  let playerWrapId = ''
-  let pendingExpose: { wrapId: string; chatId: string } | null = null
-  let uploadFor = ''
-  let view: View = 'wrap'
-  const armed = new Map<string, ReturnType<typeof setTimeout>>() // two-tap delete
+  const send = (m: Record<string, unknown>) => ctx.sendToBackend(m)
+  let reqN = 0
+  const waiting = new Map<string, (m: any) => void>()
+  function request<T = any>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
+    const requestId = 'r' + ++reqN
+    return new Promise(res => { waiting.set(requestId, res); send({ type, requestId, ...payload }) })
+  }
+
+  // ---------- pending text edits ----------
+  const pend = new Map<string, { value: string; projectId: string; timer: ReturnType<typeof setTimeout> }>()
+  function sendEdit(target: string) {
+    const e = pend.get(target)
+    if (!e) return
+    clearTimeout(e.timer)
+    pend.delete(target)
+    send({ type: 'edit_text', projectId: e.projectId, target, value: e.value })
+  }
+  function editText(target: string, value: string) {
+    const p = S.project
+    if (!p) return
+    if (target === 'card:name') {
+      const before = p.card.name
+      if (p.name === 'Untitled project' || p.name === before) p.name = value.trim() || 'Untitled project'
+    }
+    writeTarget(p, target, value)
+    const old = pend.get(target)
+    if (old) clearTimeout(old.timer)
+    pend.set(target, { value, projectId: p.id, timer: setTimeout(() => sendEdit(target), 450) })
+  }
+  function flushEdits() { for (const t of [...pend.keys()]) sendEdit(t) }
+
+  // ---------- toast ----------
+  let toastTimer: ReturnType<typeof setTimeout> | undefined
+  function toast(text: string, bad = false) {
+    toastEl.textContent = text
+    toastEl.classList.toggle('bad', bad)
+    toastEl.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), bad ? 4200 : 2200)
+  }
 
   // ---------- helpers ----------
-  const hostArt = (h: Host) => (sprites[h.id] ? `<img src="${esc(sprites[h.id])}" alt="">` : `<span>${esc(h.emoji)}</span>`)
+  const fmtOf = (p: Project) => S.formats.find(f => f.id === p.formatId)
+  const wide = () => S.expanded && window.innerWidth >= 1050
+  const proposalFor = (p: Project, target: string) => p.proposals.find(x => x.target === target)
 
-  /** First tap arms the button, second tap within 3s confirms. */
-  function twoTap(btn: HTMLElement, key: string, armedLabel: string, action: () => void) {
-    if (armed.has(key)) {
-      clearTimeout(armed.get(key)!)
-      armed.delete(key)
-      action()
-      return
+  function lastAuthors(): Map<string, string> {
+    const m = new Map<string, string>()
+    for (const c of S.history) if (c.kind === 'text' && !c.reverted) m.set(c.target, c.author)
+    return m
+  }
+
+  function armBtn(key: string, label: string, act: string, extra = '', cls = 'ls-btn small danger') {
+    const on = S.armed === key
+    return `<button class="${cls}${on ? ' armed' : ''}" data-act="${on ? act : 'arm'}" data-arm="${esc(key)}" ${extra}>${on ? 'Sure?' : label}</button>`
+  }
+
+  function autosize(el: HTMLTextAreaElement) {
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight + 2, 4000) + 'px'
+  }
+
+  function download(name: string, mime: string, text?: string, base64?: string) {
+    let blob: Blob
+    if (base64) {
+      const bin = atob(base64)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      blob = new Blob([bytes], { type: mime })
+    } else blob = new Blob([text ?? ''], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    toast(`Downloaded ${name}`)
+  }
+
+  async function copy(text: string) {
+    try { await navigator.clipboard.writeText(text); toast('Copied') }
+    catch {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      document.body.appendChild(ta)
+      ta.select()
+      try { document.execCommand('copy'); toast('Copied') } catch { toast('Copy was blocked by the browser', true) }
+      ta.remove()
     }
-    const original = btn.innerHTML
-    btn.classList.add('armed')
-    btn.innerHTML = armedLabel
-    armed.set(
-      key,
-      setTimeout(() => {
-        armed.delete(key)
-        btn.classList.remove('armed')
-        btn.innerHTML = original
-      }, 3000),
-    )
   }
 
-  function hostsStatus(text: string) {
-    el.hostsStatus.textContent = text
-    el.hostsStatus.className = `lw-status ${text ? 'error' : ''}`
-  }
-
-  // ---------- rendering ----------
-  function setView(v: View) {
-    view = v
-    root.querySelectorAll<HTMLButtonElement>('.lw-nav button').forEach(b => b.classList.toggle('active', b.dataset.view === v))
-    root.querySelectorAll<HTMLElement>('[data-panel]').forEach(p => (p.hidden = p.dataset.panel !== v))
-    if (v === 'library') ctx.sendToBackend({ type: 'list_wraps' })
-  }
-
-  function renderBanner() {
-    if (!missing.length && !initErrors.length) {
-      el.banner.hidden = true
-      return
-    }
-    el.banner.hidden = false
-    el.banner.innerHTML = missing.length
-      ? `<b>Lumiwrap is missing some permissions.</b>
-         <p>Open <b>Extensions</b>, find Lumiwrap and grant:</p>
-         <ul>${missing.map(p => `<li>${esc(PERMISSION_LABEL[p] || p)}</li>`).join('')}</ul>
-         <button class="lw-ghost lw-small" data-retry>I granted them, try again</button>`
-      : `<b>Something didn't load.</b><p>${initErrors.map(esc).join('<br>')}</p><button class="lw-ghost lw-small" data-retry>Try again</button>`
-  }
-
-  // ---------- character pickers (Peanut Gallery style) ----------
-  interface Picker {
-    render(): void
-    close(): void
-  }
-
-  function makePicker(host: HTMLElement, multi: boolean, getSel: () => string[], setSel: (ids: string[]) => void): Picker {
-    let open = false
-    host.innerHTML = `
-      <button class="lw-pill" data-pill aria-expanded="false"><span class="lw-pill-av" data-av></span>
-        <span class="lw-pill-text"><span class="lw-pill-main" data-main></span><span class="lw-pill-sub" data-sub></span></span>
-        <span class="lw-pill-chev">${CHEVRON}</span></button>
-      <div class="lw-cp-panel" data-panel hidden>
-        <input type="text" data-search placeholder="Search characters...">
-        <div class="lw-cp-list" data-list></div>
-        ${multi ? `<div class="lw-cp-foot"><button class="lw-ghost lw-small" data-all>Select shown</button><button class="lw-ghost lw-small" data-none>Clear</button><span class="lw-cp-count" data-count></span><button class="lw-ghost lw-small" data-done>Done</button></div>` : ''}
-      </div>`
-    const q = (sel: string) => host.querySelector(sel) as HTMLElement
-    const pill = q('[data-pill]')
-    const panel = q('[data-panel]')
-    const search = q('[data-search]') as HTMLInputElement
-    const list = q('[data-list]')
-
-    const shown = () => {
-      const term = search.value.trim().toLowerCase()
-      return characters.filter(c => !term || c.name.toLowerCase().includes(term))
-    }
-
-    function renderPill() {
-      const sel = getSel().map(id => characters.find(c => c.id === id)).filter(Boolean) as typeof characters
-      const av = q('[data-av]')
-      const main = q('[data-main]')
-      const sub = q('[data-sub]')
-      if (!sel.length) {
-        av.innerHTML = `<div class="lw-mini lw-mini-empty">${GIFT}</div>`
-        main.textContent = multi ? 'Pick characters' : 'Pick a character'
-        sub.textContent = characters.length ? `${characters.length} in your library` : missing.includes('characters') ? 'Grant the Characters permission first' : 'No characters found'
-      } else if (!multi || sel.length === 1) {
-        av.innerHTML = avatar(sel[0].name, sel[0].avatar, 'lw-mini')
-        main.textContent = sel[0].name
-        sub.textContent = multi ? '1 character' : 'Hosting your Lumiwrap'
-      } else {
-        av.innerHTML = `<span class="lw-stack">${sel.slice(0, 3).map(c => avatar(c.name, c.avatar, 'lw-mini')).join('')}</span>`
-        main.textContent = `${sel.length} characters`
-        sub.textContent = sel.map(c => c.name).join(', ')
+  async function pick(accept: string[], multiple: boolean) {
+    const up = (ctx as any).uploads
+    if (up?.pickFile) return up.pickFile({ accept, multiple, maxSizeBytes: 40 * 1024 * 1024 }) as Promise<Array<{ name: string; mimeType: string; sizeBytes: number; bytes: Uint8Array }>>
+    return new Promise<Array<{ name: string; mimeType: string; sizeBytes: number; bytes: Uint8Array }>>(resolve => {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = accept.join(',')
+      input.multiple = multiple
+      input.onchange = async () => {
+        const out = []
+        for (const f of Array.from(input.files ?? [])) out.push({ name: f.name, mimeType: f.type, sizeBytes: f.size, bytes: new Uint8Array(await f.arrayBuffer()) })
+        resolve(out)
       }
-      pill.setAttribute('aria-expanded', String(open))
-      pill.classList.toggle('open', open)
+      input.click()
+    })
+  }
+
+  function guessMime(name: string, mime: string) {
+    if (mime) return mime
+    if (/\.png$/i.test(name)) return 'image/png'
+    if (/\.jpe?g$/i.test(name)) return 'image/jpeg'
+    if (/\.webp$/i.test(name)) return 'image/webp'
+    if (/\.gif$/i.test(name)) return 'image/gif'
+    if (/\.json$/i.test(name)) return 'application/json'
+    if (/\.md$/i.test(name)) return 'text/markdown'
+    return 'text/plain'
+  }
+
+  // ---------- focus-preserving render ----------
+  interface FocusSnap { key: string; start: number | null; end: number | null; scroll: number }
+  function snapFocus(): FocusSnap | null {
+    const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+    if (!el || !root.contains(el)) return null
+    const key = el.getAttribute('data-fkey')
+    if (!key) return null
+    let start: number | null = null, end: number | null = null
+    try { start = el.selectionStart; end = el.selectionEnd } catch { /* not a text input */ }
+    return { key, start, end, scroll: el.scrollTop }
+  }
+  function restoreFocus(f: FocusSnap | null) {
+    if (!f) return
+    const el = root.querySelector(`[data-fkey="${CSS.escape(f.key)}"]`) as HTMLInputElement | HTMLTextAreaElement | null
+    if (!el) return
+    el.focus({ preventScroll: true })
+    try { if (f.start !== null) el.setSelectionRange(f.start, f.end ?? f.start) } catch { /* ignore */ }
+    el.scrollTop = f.scroll
+  }
+
+  function render() {
+    const f = snapFocus()
+    const mainScroll = (root.querySelector('[data-pane="main"]') as HTMLElement | null)?.scrollTop ?? 0
+    const thread = root.querySelector('.ls-thread-list') as HTMLElement | null
+    const threadAtBottom = !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60
+    const threadScroll = thread?.scrollTop ?? 0
+    const overlayScroll = (root.querySelector('.ls-obody') as HTMLElement | null)?.scrollTop ?? 0
+
+    root.classList.toggle('expanded', S.expanded)
+    root.classList.toggle('wide', wide())
+    if (S.tab === 'doodle' && wide()) S.tab = 'sheet'
+    root.innerHTML = head() + banners() +
+      `<div class="ls-main"><div class="ls-pane" data-pane="main">${S.tab === 'doodle' ? doodlePane() : body()}</div>${wide() ? `<div class="ls-side">${doodlePane()}</div>` : ''}</div>` +
+      overlayHtml()
+    root.appendChild(toastEl)
+
+    const main = root.querySelector('[data-pane="main"]') as HTMLElement | null
+    if (main) main.scrollTop = mainScroll
+    const t2 = root.querySelector('.ls-thread-list') as HTMLElement | null
+    if (t2) t2.scrollTop = threadAtBottom ? t2.scrollHeight : threadScroll
+    const ob = root.querySelector('.ls-obody') as HTMLElement | null
+    if (ob) ob.scrollTop = overlayScroll
+    root.querySelectorAll<HTMLTextAreaElement>('textarea.ls-text, .ls-cbox textarea, .ls-review textarea').forEach(autosize)
+    restoreFocus(f)
+    tab.setBadge(badgeCount() ? String(badgeCount()) : null)
+  }
+
+  function renderThreadOnly() {
+    const lists = root.querySelectorAll('.ls-thread-list')
+    if (!lists.length) { render(); return }
+    lists.forEach(el => {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+      el.innerHTML = threadHtml()
+      if (atBottom) el.scrollTop = el.scrollHeight
+    })
+    const btn = root.querySelector('[data-act="send"],[data-act="stop"]') as HTMLButtonElement | null
+    if (btn) {
+      btn.outerHTML = sendBtn()
     }
-
-    function renderList() {
-      panel.hidden = !open
-      if (!open) return
-      const sel = new Set(getSel())
-      const rows = shown()
-      list.innerHTML = rows.length
-        ? rows
-            .map(
-              c => `<button class="lw-cp-row${sel.has(c.id) ? ' on' : ''}" data-id="${esc(c.id)}">
-                ${avatar(c.name, c.avatar, 'lw-mini')}<span class="lw-cp-name">${esc(c.name)}</span>
-                ${multi ? `<span class="lw-cp-box">${sel.has(c.id) ? '✓' : ''}</span>` : sel.has(c.id) ? '<span class="lw-cp-tick">✓</span>' : ''}</button>`,
-            )
-            .join('')
-        : `<div class="lw-hint lw-pad">${characters.length ? 'No characters match.' : 'No characters found.'}</div>`
-      const count = host.querySelector('[data-count]')
-      if (count) count.textContent = `${sel.size} picked`
-    }
-
-    pill.addEventListener('click', () => {
-      open = !open
-      if (open) {
-        search.value = ''
-        if (!characters.length) ctx.sendToBackend({ type: 'init' })
-      }
-      renderPill()
-      renderList()
-      if (open) search.focus()
-    })
-    search.addEventListener('input', renderList)
-    list.addEventListener('click', e => {
-      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')
-      if (!row) return
-      const id = row.dataset.id!
-      if (multi) {
-        const sel = new Set(getSel())
-        if (sel.has(id)) sel.delete(id)
-        else sel.add(id)
-        setSel([...sel])
-      } else {
-        setSel([id])
-        open = false
-      }
-      renderPill()
-      renderList()
-    })
-    host.querySelector('[data-all]')?.addEventListener('click', () => {
-      setSel([...new Set([...getSel(), ...shown().map(c => c.id)])])
-      renderPill()
-      renderList()
-    })
-    host.querySelector('[data-none]')?.addEventListener('click', () => {
-      setSel([])
-      renderPill()
-      renderList()
-    })
-    host.querySelector('[data-done]')?.addEventListener('click', () => {
-      open = false
-      renderPill()
-      renderList()
-    })
-    return {
-      render() {
-        renderPill()
-        renderList()
-      },
-      close() {
-        open = false
-        renderPill()
-        renderList()
-      },
-    }
   }
 
-  const charPicker = makePicker(
-    el.charPicker,
-    true,
-    () => [...pickedChars],
-    ids => {
-      pickedChars = new Set(ids)
-      invalidateScan('Characters changed. Scan again to update.')
-    },
-  )
-  const hostPicker = makePicker(
-    el.hostPicker,
-    false,
-    () => (hostCharId ? [hostCharId] : []),
-    ids => {
-      hostCharId = ids[0] || ''
-      hostRef = `char:${hostCharId}`
-      renderHostPicker()
-      refreshEstimate()
-    },
-  )
-
-  function renderCharacterSelects() {
-    const ids = new Set(characters.map(c => c.id))
-    pickedChars = new Set([...pickedChars].filter(id => ids.has(id)))
-    if (hostCharId && !ids.has(hostCharId)) hostCharId = ''
-    charPicker.render()
-    hostPicker.render()
+  function badgeCount() {
+    return (S.project?.proposals.length ?? 0) + S.approvals.length + (pendingAsk() ? 1 : 0)
   }
 
-  function renderScope() {
-    el.scope.querySelectorAll<HTMLButtonElement>('[data-scope]').forEach(b => b.classList.toggle('on', b.dataset.scope === scope))
-    el.charWrap.hidden = scope !== 'pick'
+  function pendingAsk() {
+    const m = S.session?.messages[S.session.messages.length - 1]
+    return m?.ask && !m.ask.answers ? m.ask : null
   }
 
-  function renderDepth() {
-    el.depths.querySelectorAll<HTMLButtonElement>('[data-depth]').forEach(b => b.classList.toggle('on', b.dataset.depth === depth))
+  // ---------- header ----------
+  function head() {
+    const p = S.project
+    const sub = p ? (p.mode === 'edit' && p.characterName ? `editing ${p.characterName}` : 'new card') : ''
+    const props = p?.proposals.length ?? 0
+    const loreProps = p ? p.proposals.filter(x => x.target.startsWith('lore:')).length : 0
+    const sheetProps = props - loreProps
+    const openComments = p ? p.comments.filter(c => !c.resolved).length : 0
+    const tabs: Array<[Tab, string, string, string]> = [
+      ['sheet', 'Sheet', I.sheet, sheetProps ? `<span class="ls-badge">${sheetProps}</span>` : ''],
+      ['lore', 'Lore', I.book, loreProps ? `<span class="ls-badge">${loreProps}</span>` : ''],
+      ['output', 'Output', I.eye, openComments ? `<span class="ls-badge blue">${openComments}</span>` : ''],
+      ['doodle', 'Doodle', I.paw, S.approvals.length || pendingAsk() ? `<span class="ls-badge">!</span>` : S.running ? '<span class="ls-dot" style="color:var(--ls-doodle)"></span>' : ''],
+      ['history', 'History', I.clock, ''],
+    ]
+    return `<div class="ls-head"><div class="ls-headrow">
+      <span class="ls-logo">${I.logo}</span>
+      <button class="ls-projbtn" data-act="open-projects" title="Switch project">
+        <span class="ls-projname">${esc(p ? p.name : 'LumiSheet')}</span><span class="ls-projsub">${esc(sub)}</span>${I.down}
+      </button>
+      <button class="ls-icon" data-act="toggle-expand" title="${S.expanded ? 'Back to the sidebar (Esc)' : 'Fullscreen'}">${S.expanded ? I.collapse : I.expand}</button>
+      <button class="ls-icon" data-act="open-settings" title="Settings">${I.gear}</button>
+    </div>
+    <div class="ls-tabs" role="tablist">${tabs.filter(t => !(t[0] === 'doodle' && wide())).map(([id, label, icon, badge]) =>
+      `<button class="ls-tab${S.tab === id ? ' on' : ''}" data-act="tab" data-tab="${id}" role="tab" aria-selected="${S.tab === id}">${icon}<span class="ls-tablabel">${label}</span>${badge}</button>`).join('')}</div>
+    </div>`
   }
 
-  function renderHostPicker() {
-    const hosts = settings?.hosts || DEFAULT_HOSTS
-    el.hosts.innerHTML =
-      hosts
-        .map(
-          h => `<button class="lw-host-tile${hostRef === h.id ? ' on' : ''}" data-host="${h.id}" style="--tile:${esc(h.accent)}">
-            <span class="lw-tile-art">${hostArt(h)}</span>
-            <span class="lw-tile-name">${esc(h.name)}</span><span class="lw-tile-sub">${esc(h.title)}</span></button>`,
-        )
-        .join('') +
-      (() => {
-        const c = characters.find(x => x.id === hostCharId)
-        const art = c ? avatar(c.name, c.avatar, 'lw-tile-pfp') : '<span>🎁</span>'
-        return `<button class="lw-host-tile${hostRef.startsWith('char:') ? ' on' : ''}" data-host="char" style="--tile:#d9b45a">
-          <span class="lw-tile-art">${art}</span><span class="lw-tile-name">${esc(c ? c.name : 'A character')}</span><span class="lw-tile-sub">${c ? 'from your library' : 'from your library'}</span></button>`
-      })()
-    el.hostPicker.hidden = !hostRef.startsWith('char:')
+  function banners() {
+    const out: string[] = []
+    if (S.missing.length) out.push(`<div class="ls-banner">LumiSheet is missing permissions: <b>${esc(S.missing.join(', '))}</b>. Grant them in the Extensions panel, then reload.</div>`)
+    if (S.error) out.push(`<div class="ls-banner"><span>${esc(S.error)}</span><button class="ls-btn small ghost" data-act="dismiss-error">${I.x}</button></div>`)
+    return out.join('')
   }
 
-  function currentHostRef() {
-    if (hostRef.startsWith('char:')) return hostCharId ? `char:${hostCharId}` : ''
-    return hostRef
+  // ---------- body ----------
+  function body() {
+    if (!S.ready) return `<div class="ls-doc"><p class="ls-empty">Loading…</p></div>`
+    if (!S.project) return noProject()
+    if (S.tab === 'lore') return loreTab(S.project)
+    if (S.tab === 'output') return outputTab(S.project)
+    if (S.tab === 'history') return historyTab(S.project)
+    return sheetTab(S.project)
   }
 
-  function hostName() {
-    const ref = currentHostRef()
-    if (ref.startsWith('char:')) return characters.find(c => `char:${c.id}` === ref)?.name || 'a character'
-    return (settings?.hosts || DEFAULT_HOSTS).find(h => h.id === ref)?.name || 'Holly'
-  }
-
-  function setProgress(text: string, done = 0, total = 0) {
-    el.progress.hidden = !text
-    el.progressText.textContent = text
-    el.progressBar.style.width = total ? `${Math.round((done / total) * 100)}%` : '100%'
-    el.progressBar.classList.toggle('indeterminate', !total)
-  }
-
-  function setStatus(text: string, kind: 'error' | 'info' = 'info') {
-    el.status.textContent = text
-    el.status.className = `lw-status ${text ? kind : ''}`
-  }
-
-  function renderBusy() {
-    el.scan.disabled = !!busy
-    el.go.disabled = !!busy || !scan
-    el.scan.querySelector('span')!.textContent = busy === 'scan' ? 'Scanning...' : scan ? 'Scan again' : 'Scan my year'
-    el.go.querySelector('span')!.textContent = busy === 'wrap' ? 'Wrapping...' : 'Wrap it!'
-    el.scan.classList.toggle('loading', busy === 'scan')
-    el.go.classList.toggle('loading', busy === 'wrap')
-  }
-
-  function invalidateScan(reason?: string) {
-    if (!scan) return
-    scan = null
-    el.result.hidden = true
-    renderBusy()
-    if (reason) setStatus(reason)
-  }
-
-  function renderResult() {
-    if (!scan) {
-      el.result.hidden = true
-      return
-    }
-    el.result.hidden = false
-    el.from.textContent = hostName()
-    const t = scan.stats.totals
-    el.found.innerHTML = `
-      <div class="lw-found-grid">
-        <div><b>${fmt(t.messages)}</b><small>messages</small></div>
-        <div><b>${fmt(t.chats)}</b><small>chats</small></div>
-        <div><b>${fmt(t.characters)}</b><small>characters</small></div>
+  function noProject() {
+    return `<div class="ls-doc" style="text-align:center;padding-top:50px">
+      <div class="ls-logo" style="width:52px;height:52px;margin:0 auto 12px">${I.logo}</div>
+      <h2 style="margin:0 0 6px">No project open</h2>
+      <p class="ls-sub" style="margin:0 0 18px">A project holds one card, its lorebook, and its change history.</p>
+      <div class="ls-row" style="justify-content:center">
+        <button class="ls-btn primary" data-act="new-blank">${I.plus} New card</button>
+        <button class="ls-btn" data-act="open-picker" data-mode="new">${I.user} Edit a library card</button>
+        <button class="ls-btn" data-act="import-card">${I.upload} Import a card file</button>
       </div>
-      <div class="lw-hint">in ${scan.stats.year}${scan.stats.scope !== 'all' ? ` with ${esc(scan.stats.scopeName)}` : ''}</div>`
-
-    el.pickedWrap.hidden = scan.depth === 'stats'
-    el.pickedHint.textContent = scan.depth === 'deep' ? '(tokens to read each)' : '(tokens per sample)'
-    el.picked.innerHTML = scan.picked.length
-      ? scan.picked
-          .map(p => {
-            const free = p.deepCached && scan!.depth === 'deep'
-            const cost = scan!.depth === 'deep' ? (free ? 'cached' : `≈ ${fmt(p.chatTokens)}`) : `≈ ${fmt(p.sampleTokens)}`
-            return `<label class="lw-pick"><input type="checkbox" data-pick="${esc(p.id)}"${selected.has(p.id) ? ' checked' : ''}>
-              <span class="lw-pick-text"><b>${esc(p.name)}</b><small>${esc(p.characterName)} · ${fmt(p.messages)} msgs</small></span>
-              <span class="lw-pick-cost${free ? ' free' : ''}">${cost}</span></label>`
-          })
-          .join('')
-      : `<div class="lw-hint lw-pad">No chats to read.</div>`
-
-    el.commentaryWrap.hidden = scan.depth !== 'stats' || currentHostRef().startsWith('char:')
-    el.commentary.checked = !!settings?.statsCommentary
-    renderEstimate()
-    renderBusy()
+      ${S.projects.length ? `<p style="margin-top:22px"><button class="ls-btn ghost" data-act="open-projects">Open an existing project (${S.projects.length})</button></p>` : ''}
+    </div>`
   }
 
-  function renderEstimate() {
-    if (!scan) return
-    const e = scan.estimate
-    if (e.free) {
-      el.costBig.innerHTML = `Free <small>0 tokens</small>`
-      el.costDetail.textContent = 'Built-in host lines. Nothing is sent to a model.'
-      return
+  // ---------- shared blocks ----------
+  function commentsFor(p: Project, target: string) {
+    const list = p.comments.filter(c => c.target === target && (S.showResolved || !c.resolved))
+    let out = list.map(c => threadHtml1(c)).join('')
+    if (S.commentDraft?.target === target) {
+      out += `<div class="ls-thread">${S.commentDraft.quote ? `<div class="ls-quote">${esc(S.commentDraft.quote)}</div>` : ''}
+        <div class="ls-cform"><input class="ls-input" data-fkey="cdraft" data-role="comment-draft" placeholder="Comment for you and Doodle…"><button class="ls-btn small primary" data-act="comment-save">Comment</button><button class="ls-btn small ghost" data-act="comment-cancel">Cancel</button></div></div>`
     }
-    el.costBig.innerHTML = `≈ ${fmt(e.total)} <small>tokens</small>`
-    const parts = [`${fmt(e.base)} for stats and instructions`]
-    if (e.highlights) parts.push(`${fmt(e.highlights)} for samples`)
-    if (e.deep) parts.push(`${fmt(e.deep)} for reading chats`)
-    parts.push(`about ${fmt(e.reply)} back`)
-    el.costDetail.textContent = parts.join(' + ') + (e.model ? ` (counted for ${e.model})` : '') + '.'
+    return out
   }
 
-  function renderLibrary() {
-    el.deleteAll.hidden = library.length < 2
-    if (!library.length) {
-      el.lib.innerHTML = `<div class="lw-empty">${GIFT}<p>No Lumiwraps yet.<br>Scan your year to make one.</p></div>`
-      return
+  function threadHtml1(c: Comment) {
+    return `<div class="ls-thread${c.resolved ? ' resolved' : ''}">
+      ${c.quote ? `<div class="ls-quote">${esc(c.quote)}</div>` : ''}
+      ${c.thread.map(m => `<div class="ls-cmsg ${m.author}"><b>${m.author === 'doodle' ? 'Doodle' : 'You'}</b> <span class="ls-sub">${timeAgo(m.ts)}</span><div>${esc(m.text)}</div></div>`).join('')}
+      <div class="ls-cform"><input class="ls-input" data-fkey="creply-${c.id}" data-role="comment-reply" data-id="${c.id}" placeholder="Reply…">
+        <button class="ls-btn small ghost" data-act="comment-resolve" data-id="${c.id}" data-resolved="${!c.resolved}">${c.resolved ? 'Reopen' : I.check + ' Resolve'}</button>
+        ${armBtn('cdel:' + c.id, I.trash, 'comment-delete', `data-id="${c.id}"`, 'ls-btn small ghost')}</div>
+    </div>`
+  }
+
+  function reviewBox(pr: Proposal) {
+    const editing = S.editingProposal.get(pr.id)
+    if (editing !== undefined) {
+      return `<div class="ls-review"><div class="ls-review-strip">${I.paw} Editing Doodle's suggestion</div>
+        <textarea data-fkey="pe-${pr.id}" data-role="proposal-edit" data-id="${pr.id}">${esc(editing)}</textarea>
+        <div class="ls-review-actions"><button class="ls-btn small primary" data-act="proposal-keep-edited" data-id="${pr.id}">${I.check} Keep my version</button><button class="ls-btn small ghost" data-act="proposal-edit-cancel" data-id="${pr.id}">Back</button></div></div>`
     }
-    const hosts = settings?.hosts || DEFAULT_HOSTS
-    el.lib.innerHTML = library
-      .map(w => {
-        const builtin = hosts.find(h => h.name === w.hostName)
-        const art = builtin && sprites[builtin.id] ? `<img src="${esc(sprites[builtin.id])}" alt="">` : `<span>${esc(w.hostEmoji || '🎁')}</span>`
-        return `<div class="lw-libitem">
-          <button class="lw-lib-main" data-play="${esc(w.id)}" title="Play">
-            <span class="lw-lib-art">${art}<i>${PLAY}</i></span>
-            <span class="lw-lib-text"><b>${esc(w.title)}</b><small>${esc(DEPTH_LABEL[w.depth] || w.depth)} · ${esc(timeAgo(w.createdAt))}</small></span>
-          </button>
-          <div class="lw-lib-actions">
-            <button class="lw-iconbtn" data-rename="${esc(w.id)}" title="Rename" aria-label="Rename">${PENCIL}</button>
-            <button class="lw-iconbtn lw-iconbtn-danger" data-delete="${esc(w.id)}" title="Delete" aria-label="Delete">${TRASH}</button>
+    return `<div class="ls-review">
+      <div class="ls-review-strip">${I.paw} Doodle suggests${pr.reason ? `: ${esc(pr.reason)}` : ''} <span class="ls-grow"></span><span class="ls-sub">${timeAgo(pr.ts)}</span></div>
+      <div class="ls-review-body">${diffHtml(pr.before, pr.after)}</div>
+      <div class="ls-review-actions">
+        <button class="ls-btn small primary" data-act="proposal-keep" data-id="${pr.id}">${I.check} Keep</button>
+        <button class="ls-btn small" data-act="proposal-decline" data-id="${pr.id}">Not this one</button>
+        <button class="ls-btn small ghost" data-act="proposal-edit" data-id="${pr.id}">${I.edit} Edit</button>
+      </div></div>`
+  }
+
+  interface BlockOpts {
+    label?: string
+    titleTarget?: string
+    placeholder?: string
+    hint?: string
+    tools?: string
+    minRows?: number
+    blockId?: string
+  }
+
+  function textBlock(p: Project, target: string, o: BlockOpts, authors: Map<string, string>) {
+    const value = readTarget(p, target) ?? ''
+    const pr = proposalFor(p, target)
+    const who = authors.get(target)
+    const chip = !pr ? suggestChip(p, target, S.settings?.tokenBudget ?? null) : null
+    const tok = estTokens(value)
+    const title = o.titleTarget
+      ? `<input class="ls-btitle" data-fkey="${o.titleTarget}" data-target="${o.titleTarget}" value="${esc(readTarget(p, o.titleTarget) ?? '')}" placeholder="Section title">`
+      : `<span class="ls-blabel">${esc(o.label ?? targetLabel(p, target))}</span>`
+    return `<div class="ls-block${who ? ' by-' + who : ''}" ${o.blockId ? `id="${o.blockId}"` : ''} data-block="${esc(target)}">
+      <div class="ls-bhead">${title}
+        <span class="ls-tok" data-tok-for="${esc(target)}">${tok ? `~${fmtTok(tok)}` : ''}</span>
+        <span class="ls-btools">
+          <button class="ls-icon" data-act="ask-doodle" data-for="${esc(target)}" title="Ask Doodle about this">${I.sparkle}</button>
+          <button class="ls-icon" data-act="comment" data-for="${esc(target)}" title="Comment (select text first to quote it)">${I.comment}</button>
+          ${o.tools ?? ''}
+        </span>
+      </div>
+      ${o.hint ? `<p class="ls-hint">${esc(o.hint)}</p>` : ''}
+      ${pr ? reviewBox(pr) : `<textarea class="ls-text" rows="${o.minRows ?? 2}" data-fkey="${esc(target)}" data-target="${esc(target)}" placeholder="${esc(o.placeholder ?? '')}">${esc(value)}</textarea>`}
+      ${chip ? `<button class="ls-chip${chip.quiet ? ' quiet' : ''}" data-act="chip" data-draft="${esc(chip.draft)}">${I.sparkle} ${esc(chip.label)}</button>` : ''}
+      ${commentsFor(p, target)}
+    </div>`
+  }
+
+  function group(title: string, right = '') {
+    return `<div class="ls-group"><h3>${esc(title)}</h3><span class="ls-line"></span>${right}</div>`
+  }
+
+  // ---------- sheet ----------
+  function sheetTab(p: Project) {
+    const fmt = fmtOf(p)
+    const authors = lastAuthors()
+    const compiled = compileCard(p, fmt)
+    const total = COMPILED_LABELS.reduce((n, [k]) => n + estTokens(compiledValue(compiled, k)), 0)
+    const last = [...S.history].reverse().find(c => c.kind !== 'apply')
+    const budget = S.settings?.tokenBudget
+    const hints = new Map((fmt?.sections ?? []).map(s => [s.title.trim().toLowerCase(), s.hint]))
+    const props = p.proposals.filter(x => !x.target.startsWith('lore:'))
+
+    let html = `<div class="ls-doc">
+      <div class="ls-cardbar">
+        <button class="ls-avatar${p.avatar ? ' has' : ''}" data-act="pick-avatar" title="${p.avatar ? 'Change avatar' : 'Add an avatar image'}" ${p.avatar ? `style="background-image:url('${p.avatar.replace(/'/g, '%27')}')"` : ''}>${p.avatar ? '' : I.image}</button>
+        <div style="min-width:0;flex:1">
+          <div class="ls-row" style="gap:6px">
+            ${p.mode === 'edit' && p.characterId
+              ? `<span class="ls-mode">${I.link} Editing <b>${esc(p.characterName || p.card.name)}</b></span>
+                 <button class="ls-btn small ghost" data-act="open-picker" data-mode="edit">Change card</button>
+                 ${armBtn('unlink', 'Make it a new card', 'unlink-character', '', 'ls-btn small ghost')}`
+              : `<span class="ls-mode">${I.plus} <b>New card</b></span>
+                 <button class="ls-btn small ghost" data-act="open-picker" data-mode="edit">Load a library card</button>`}
           </div>
-        </div>`
+          ${p.avatar ? `<div class="ls-row" style="margin-top:4px"><button class="ls-btn small ghost" data-act="remove-avatar">Remove avatar</button></div>` : ''}
+        </div>
+      </div>
+      <input class="ls-title" data-fkey="card:name" data-target="card:name" value="${esc(p.card.name)}" placeholder="Character name">
+      <div class="ls-byline">
+        <select class="ls-pill" data-change="format" title="Format">${S.formats.filter(f => f.enabled || f.id === p.formatId).map(f => `<option value="${esc(f.id)}"${f.id === p.formatId ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+        <span class="ls-pill" title="Estimated tokens in the finished card" data-role="total-tok">~${fmtTok(total)} tokens${budget ? ` / ${fmtTok(budget)}` : ''}</span>
+        ${last ? `<span class="ls-pill ${last.author}"><span class="ls-dot"></span>${last.author === 'doodle' ? 'Doodle' : last.author === 'you' ? 'You' : 'LumiSheet'} · ${timeAgo(last.ts)}</span>` : ''}
+        <span class="ls-grow"></span>
+        <button class="ls-btn small primary" data-act="open-apply">${I.apply} Apply</button>
+      </div>`
+    if (props.length) {
+      html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> suggestion${props.length === 1 ? '' : 's'} waiting in the fields below.</span>
+        <button class="ls-btn small" data-act="jump-proposal">Show</button><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="sheet">Keep all</button></div>`
+    }
+    html += group('Description', `<span class="ls-seg"><button class="${p.descriptionMode === 'sections' ? 'on' : ''}" data-act="desc-mode" data-mode="sections">Sections</button><button class="${p.descriptionMode === 'raw' ? 'on' : ''}" data-act="desc-mode" data-mode="raw">Raw text</button></span>`)
+    if (fmt) html += `<p class="ls-hint">${esc(fmt.name)}: ${esc(fmt.doodleNote)}</p>`
+    if (p.descriptionMode === 'raw') {
+      html += textBlock(p, 'project:raw', { label: 'Description', placeholder: 'Paste or write the whole description here.', minRows: 6, tools: `<button class="ls-btn small ghost" data-act="split-raw" title="Split by its tags or headers">Sort into sections</button>` }, authors)
+    } else {
+      p.sections.forEach((s, i) => {
+        const tools = `<button class="ls-icon" data-act="sec-up" data-id="${s.id}" title="Move up" ${i === 0 ? 'disabled' : ''}>${I.up}</button>
+          <button class="ls-icon" data-act="sec-down" data-id="${s.id}" title="Move down" ${i === p.sections.length - 1 ? 'disabled' : ''}>${I.down}</button>
+          ${armBtn('sec:' + s.id, I.trash, 'sec-remove', `data-id="${s.id}" title="Delete section"`, 'ls-icon')}`
+        html += textBlock(p, `section:${s.id}:body`, { titleTarget: `section:${s.id}:title`, placeholder: hints.get(s.title.trim().toLowerCase()) || 'Write this section…', tools, blockId: `blk-${s.id}` }, authors)
       })
-      .join('')
-  }
-
-  function renderSlides() {
-    el.slides.innerHTML = slidesDraft
-      .map(
-        (s, i) => `<div class="lw-slide-row${s.enabled ? '' : ' off'}">
-          <div class="lw-slide-head">
-            <label class="lw-switch" title="Show this slide"><input type="checkbox" data-toggle="${i}"${s.enabled ? ' checked' : ''}><i></i></label>
-            <input type="text" class="lw-slide-title" data-title="${i}" value="${esc(s.title)}" maxlength="60" aria-label="Slide title">
-            <span class="lw-badge lw-badge-${s.needs}">${NEEDS_LABEL[s.needs]}</span>
-            <span class="lw-move">
-              <button data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">▲</button>
-              <button data-down="${i}" ${i === slidesDraft.length - 1 ? 'disabled' : ''} aria-label="Move down">▼</button>
-            </span>
-          </div>
-          <details><summary>Prompt</summary><textarea rows="3" data-prompt="${i}">${esc(s.prompt)}</textarea></details>
-        </div>`,
-      )
-      .join('')
-  }
-
-  function renderHostEditors() {
-    const hosts = settings?.hosts || DEFAULT_HOSTS
-    el.hostEditors.innerHTML = hosts
-      .map(
-        h => `<div class="lw-card lw-host-ed" data-host-editor="${h.id}" style="--tile:${esc(h.accent)}">
-          <div class="lw-host-ed-head">
-            <span class="lw-sprite-box">${hostArt(h)}</span>
-            <div class="lw-host-ed-meta">
-              <div class="lw-card-title">${esc(h.title)}</div>
-              <div class="lw-row">
-                <button class="lw-ghost lw-small" data-upload="${h.id}">${UPLOAD}<span>${sprites[h.id] ? 'Change image' : 'Upload image'}</span></button>
-                ${sprites[h.id] ? `<button class="lw-ghost lw-small lw-ghost-danger" data-unsprite="${h.id}">Remove</button>` : ''}
-              </div>
-            </div>
-          </div>
-          <div class="lw-grid3">
-            <label class="lw-field"><span>Name</span><input type="text" data-f="name" maxlength="40" value="${esc(h.name)}"></label>
-            <label class="lw-field"><span>Emoji</span><input type="text" data-f="emoji" maxlength="8" value="${esc(h.emoji)}"></label>
-            <label class="lw-field"><span>Accent</span><input type="color" data-f="accent" value="${esc(h.accent)}"></label>
-          </div>
-          <details class="lw-prompt-box"><summary>Personality prompt</summary><textarea rows="9" data-f="prompt">${esc(h.prompt)}</textarea></details>
-          <button class="lw-linkbtn" data-reset-host="${h.id}">Reset ${esc(h.title)} to default</button>
-        </div>`,
-      )
-      .join('')
-    el.charprompt.value = settings?.characterHostPrompt || DEFAULT_CHARACTER_HOST_PROMPT
-  }
-
-  function renderConnections() {
-    el.sConn.innerHTML =
-      `<option value="">Use my default connection</option>` +
-      connections.map(c => `<option value="${esc(c.id)}">${esc(c.name)}${c.isDefault ? ' (default)' : ''}${c.model ? ` · ${esc(c.model)}` : ''}</option>`).join('')
-    if (settings) {
-      if (settings.connectionId && !connections.some(c => c.id === settings!.connectionId)) {
-        el.sConn.insertAdjacentHTML('beforeend', `<option value="${esc(settings.connectionId)}">(saved connection not found)</option>`)
-      }
-      el.sConn.value = settings.connectionId
+      html += `<button class="ls-add" data-act="sec-add">${I.plus} Add section</button>`
     }
-    const err = initErrors.find(e => e.startsWith('Connections'))
-    el.sConnHint.textContent = err
-      ? `Couldn't load your connections: ${err.replace(/^Connections:\s*/, '')}`
-      : connections.length
-        ? 'Point this at your sidecar or a cheap model to keep costs down.'
-        : 'No connection profiles found. Make one in Lumiverse, then tap ↻.'
-    el.sConnHint.classList.toggle('lw-warn', !!err)
-  }
-
-  function renderSettings() {
-    if (!settings) return
-    renderConnections()
-    const num = (v: number | null) => (v === null || v === undefined ? '' : String(v))
-    el.sNoReason.checked = settings.noReasoning
-    el.sTemp.value = String(settings.temperature)
-    el.sMax.value = num(settings.maxTokens)
-    el.sTopP.value = num(settings.topP)
-    el.sTopK.value = num(settings.topK)
-    el.sMinP.value = num(settings.minP)
-    el.sRep.value = num(settings.repetitionPenalty)
-    el.sFreq.value = num(settings.frequencyPenalty)
-    el.sPres.value = num(settings.presencePenalty)
-    el.sTopchars.value = String(settings.topCharCount)
-    el.sPerchar.value = String(settings.chatsPerChar)
-    el.sSample.value = String(settings.sampleCount)
-    el.sSecs.value = String(settings.slideSeconds)
-    el.sCommentary.checked = settings.statsCommentary
-  }
-
-  function collectHosts() {
-    const hosts = (settings?.hosts || DEFAULT_HOSTS).map(h => {
-      const card = el.hostEditors.querySelector<HTMLElement>(`[data-host-editor="${h.id}"]`)
-      if (!card) return h
-      const v = (f: string) => (card.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${f}"]`)?.value || '').trim()
-      return { ...h, name: v('name') || h.name, emoji: v('emoji') || h.emoji, accent: v('accent') || h.accent, prompt: v('prompt') || h.prompt }
+    html += group('Greetings')
+    html += textBlock(p, 'card:first_mes', { label: 'First message', placeholder: 'The opening message of the chat.', minRows: 4 }, authors)
+    p.card.greetings.forEach((g, i) => {
+      html += textBlock(p, `greeting:${g.id}`, { label: `Alternate greeting ${i + 1}`, minRows: 3, tools: armBtn('gr:' + g.id, I.trash, 'greeting-remove', `data-id="${g.id}" title="Delete greeting"`, 'ls-icon') }, authors)
     })
-    return { hosts, characterHostPrompt: el.charprompt.value.trim() || DEFAULT_CHARACTER_HOST_PROMPT }
+    html += `<button class="ls-add" data-act="greeting-add">${I.plus} Add alternate greeting</button>`
+    html += group('Card details')
+    html += `<details class="ls-details" ${p.card.personality || p.card.scenario || p.card.mes_example ? 'open' : ''}><summary>Personality, scenario and example dialogue</summary>
+      ${textBlock(p, 'card:personality', { label: 'Personality summary', placeholder: 'A short summary. Many cards leave this empty and keep it in the description.' }, authors)}
+      ${textBlock(p, 'card:scenario', { label: 'Scenario', placeholder: 'The situation the chat starts in.' }, authors)}
+      ${textBlock(p, 'card:mes_example', { label: 'Example dialogue', placeholder: '<START>\n{{user}}: …\n{{char}}: …', minRows: 3 }, authors)}
+    </details>
+    <details class="ls-details"><summary>Tags, creator and advanced fields</summary>
+      ${textBlock(p, 'card:tags', { label: 'Tags', placeholder: 'Comma-separated', minRows: 1 }, authors)}
+      ${textBlock(p, 'card:creator', { label: 'Creator', minRows: 1 }, authors)}
+      ${textBlock(p, 'card:character_version', { label: 'Version', minRows: 1 }, authors)}
+      ${textBlock(p, 'card:creator_notes', { label: 'Creator notes', placeholder: 'Shown to people browsing the card. Not sent to the model.' }, authors)}
+      ${textBlock(p, 'card:system_prompt', { label: 'System prompt', placeholder: 'Overrides the main prompt when allowed.' }, authors)}
+      ${textBlock(p, 'card:post_history_instructions', { label: 'Post-history instructions', placeholder: 'Sent after the chat history.' }, authors)}
+    </details>
+    <p class="ls-sub" style="margin-top:20px"><label class="ls-check"><input type="checkbox" data-change="show-resolved" ${S.showResolved ? 'checked' : ''}> Show resolved comments</label></p>
+    </div>`
+    return html
   }
 
-  function renderAll() {
-    renderBanner()
-    renderCharacterSelects()
-    renderScope()
-    renderDepth()
-    renderHostPicker()
-    renderSettings()
-    renderSlides()
-    renderHostEditors()
-    renderLibrary()
-    renderBusy()
-  }
-
-  // ---------- player ----------
-  function play(wrap: Wrap, startAt = 0) {
-    player?.close()
-    playerWrapId = wrap.id
-    player = openPlayer(ctx, wrap, {
-      slideSeconds: settings?.slideSeconds || 8,
-      sprite: wrap.host.kind === 'builtin' ? sprites[wrap.host.id] : undefined,
-      startAt,
-      onExpose: chatId => {
-        pendingExpose = { wrapId: wrap.id, chatId }
-        player?.setBusy('Checking the receipts...')
-        ctx.sendToBackend({ type: 'expose_estimate', wrapId: playerWrapId, chatId })
-      },
-      onClose: () => {
-        player = null
-        playerWrapId = ''
-      },
+  // ---------- lore ----------
+  function loreTab(p: Project) {
+    const authors = lastAuthors()
+    let html = `<div class="ls-doc">
+      <input class="ls-title" data-fkey="lorebook:name" data-target="lorebook:name" value="${esc(p.lore.name)}" placeholder="${esc((p.card.name || p.name) + ' lore')}">
+      <div class="ls-byline">
+        ${p.lore.worldBookId ? `<span class="ls-pill">${I.link} Synced with a library lorebook</span>${armBtn('detach', 'Detach', 'unlink-lorebook', '', 'ls-btn small ghost')}` : `<span class="ls-pill">${I.plus} Makes a new lorebook on apply</span>`}
+        <button class="ls-btn small ghost" data-act="open-books">${I.folder} Load from library</button>
+        <label class="ls-check" style="font-size:12px"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? 'checked' : ''}> Attach to the character</label>
+        <span class="ls-grow"></span>
+        <span class="ls-pill">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? 'y' : 'ies'} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))} tokens</span>
+      </div>`
+    const props = p.proposals.filter(x => x.target.startsWith('lore:'))
+    if (props.length) html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> lore suggestion${props.length === 1 ? '' : 's'} waiting.</span><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="lore">Keep all</button></div>`
+    if (!p.lore.entries.length) html += `<div class="ls-callout">${I.book}<div>No entries yet. Entries load into the prompt when their keywords come up in chat, or always if you make them constant.</div></div>`
+    p.lore.entries.forEach((e, i) => {
+      const open = S.openEntries.has(e.id)
+      const keys = splitKeys(e.keys)
+      const hasProp = p.proposals.some(x => x.target.startsWith(`lore:${e.id}:`))
+      html += `<div class="ls-entry${e.disabled ? ' disabled' : ''}" id="ent-${e.id}">
+        <div class="ls-ehead" data-act="entry-toggle" data-id="${e.id}">
+          <span style="color:var(--ls-dim)">${open ? I.down : '<span style="display:inline-block;transform:rotate(-90deg)">' + I.down + '</span>'}</span>
+          <span class="ls-etitle">${esc(e.title || 'Untitled entry')}</span>
+          ${hasProp ? `<span class="ls-badge">${I.paw}</span>` : ''}
+          <span class="ls-status${e.constant ? ' const' : ''}">${e.disabled ? 'Off' : e.constant ? 'Always' : 'Keywords'}</span>
+          <span class="ls-tok">~${fmtTok(estTokens(e.content))}</span>
+        </div>
+        ${!open && keys.length ? `<div class="ls-ekeys">${keys.slice(0, 8).map(k => `<span class="ls-key">${esc(k)}</span>`).join('')}${keys.length > 8 ? `<span class="ls-sub">+${keys.length - 8}</span>` : ''}</div>` : ''}
+        ${open ? `<div class="ls-ebody">
+          <div class="ls-grid" style="grid-template-columns:1fr">
+            <label class="ls-field">Title<input class="ls-input" data-fkey="lore:${e.id}:title" data-target="lore:${e.id}:title" value="${esc(e.title)}" placeholder="What this entry is about"></label>
+          </div>
+          ${textBlock(p, `lore:${e.id}:keys`, { label: 'Keywords', placeholder: 'Comma-separated words that trigger this entry', minRows: 1 }, authors)}
+          ${textBlock(p, `lore:${e.id}:secondary`, { label: 'Secondary keywords (optional)', placeholder: 'Comma-separated', minRows: 1 }, authors)}
+          ${textBlock(p, `lore:${e.id}:content`, { label: 'Content', placeholder: 'What the model should know when this triggers.', minRows: 4 }, authors)}
+          <details class="ls-details"><summary>Activation and placement</summary><div class="ls-grid">
+            <label class="ls-check"><input type="checkbox" data-change="entry-opt" data-id="${e.id}" data-key="constant" ${e.constant ? 'checked' : ''}> Always active</label>
+            <label class="ls-check"><input type="checkbox" data-change="entry-opt" data-id="${e.id}" data-key="disabled" ${e.disabled ? 'checked' : ''}> Disabled</label>
+            <label class="ls-check"><input type="checkbox" data-change="entry-opt" data-id="${e.id}" data-key="caseSensitive" ${e.caseSensitive ? 'checked' : ''}> Case sensitive</label>
+            <label class="ls-check"><input type="checkbox" data-change="entry-opt" data-id="${e.id}" data-key="wholeWords" ${e.wholeWords ? 'checked' : ''}> Whole words only</label>
+            <label class="ls-field">Insert<select class="ls-input" data-change="entry-opt" data-id="${e.id}" data-key="position">${LORE_POSITIONS.map(([v, l]) => `<option value="${v}"${e.position === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+            <label class="ls-field">Chat depth<input class="ls-input" type="number" min="0" data-change="entry-opt" data-id="${e.id}" data-key="depth" value="${e.depth}" ${e.position === 4 ? '' : 'disabled'}></label>
+            <label class="ls-field">Order<input class="ls-input" type="number" data-change="entry-opt" data-id="${e.id}" data-key="order" value="${e.order}"></label>
+            <label class="ls-field">Chance %<input class="ls-input" type="number" min="0" max="100" data-change="entry-opt" data-id="${e.id}" data-key="probability" value="${e.probability}"></label>
+            <label class="ls-field">Secondary logic<select class="ls-input" data-change="entry-opt" data-id="${e.id}" data-key="selectiveLogic">${SELECTIVE_LOGIC.map(([v, l]) => `<option value="${v}"${e.selectiveLogic === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          </div></details>
+          <div class="ls-row" style="margin-top:8px">
+            <span class="ls-sub">Template: ${esc(LORE_TEMPLATES.find(t => t.id === e.template)?.label ?? 'Blank')}${e.remoteId ? ' · synced' : ''}</span>
+            <span class="ls-grow"></span>
+            <button class="ls-btn small ghost" data-act="entry-up" data-id="${e.id}" ${i === 0 ? 'disabled' : ''}>${I.up}</button>
+            <button class="ls-btn small ghost" data-act="entry-down" data-id="${e.id}" ${i === p.lore.entries.length - 1 ? 'disabled' : ''}>${I.down}</button>
+            ${armBtn('ent:' + e.id, `${I.trash} Delete`, 'entry-remove', `data-id="${e.id}"`)}
+          </div>
+        </div>` : ''}
+      </div>`
     })
+    html += `<div style="position:relative"><button class="ls-add" data-act="menu" data-menu="add-entry">${I.plus} Add entry</button>
+      ${S.menu === 'add-entry' ? `<div class="ls-menu">${LORE_TEMPLATES.map(t => `<button data-act="entry-add" data-template="${t.id}">${esc(t.label)}</button>`).join('')}</div>` : ''}</div>
+    </div>`
+    return html
   }
 
-  // ---------- events ----------
-  root.querySelectorAll<HTMLButtonElement>('.lw-nav button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view as View)))
-
-  el.banner.addEventListener('click', e => {
-    if ((e.target as HTMLElement).closest('[data-retry]')) ctx.sendToBackend({ type: 'init' })
-  })
-
-  const bumpYear = (d: number) => {
-    el.year.value = String((Number(el.year.value) || thisYear) + d)
-    invalidateScan('Year changed. Scan again to update.')
-  }
-  el.yearDown.addEventListener('click', () => bumpYear(-1))
-  el.yearUp.addEventListener('click', () => bumpYear(1))
-  el.year.addEventListener('change', () => invalidateScan('Year changed. Scan again to update.'))
-
-  el.scope.addEventListener('click', e => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-scope]')
-    if (!b || b.dataset.scope === scope) return
-    scope = b.dataset.scope as 'all' | 'pick'
-    renderScope()
-    invalidateScan('Scope changed. Scan again to update.')
-  })
-  el.label.addEventListener('change', () => invalidateScan())
-
-  el.depths.addEventListener('click', e => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-depth]')
-    if (!b || b.dataset.depth === depth) return
-    depth = b.dataset.depth as Depth
-    renderDepth()
-    invalidateScan('Scan level changed. Scan again to see what it will read.')
-  })
-
-  el.hosts.addEventListener('click', e => {
-    const tile = (e.target as HTMLElement).closest<HTMLElement>('[data-host]')
-    if (!tile) return
-    hostRef = tile.dataset.host === 'char' ? `char:${hostCharId}` : tile.dataset.host!
-    if (tile.dataset.host === 'char' && !characters.length) ctx.sendToBackend({ type: 'init' })
-    renderHostPicker()
-    hostPicker.render()
-    refreshEstimate()
-  })
-  function refreshEstimate() {
-    if (!scan) return
-    renderResult()
-    ctx.sendToBackend({ type: 'estimate', scanId: scan.scanId, selected: [...selected], host: currentHostRef() })
-  }
-
-  el.scan.addEventListener('click', () => {
-    if (busy) return
-    const host = currentHostRef()
-    if (!host) return setStatus('Pick a character to host, or choose one of the girls.', 'error')
-    hostPicker.close()
-    if (scope === 'pick' && !pickedChars.size) return setStatus('Pick at least one character to wrap.', 'error')
-    charPicker.close()
-    setStatus('')
-    scan = null
-    el.result.hidden = true
-    busy = 'scan'
-    renderBusy()
-    setProgress('Starting...')
-    ctx.sendToBackend({
-      type: 'scan',
-      request: {
-        year: Number(el.year.value) || thisYear,
-        scope,
-        characterIds: [...pickedChars],
-        label: el.label.value.trim(),
-        depth,
-        host,
-        tzOffset: new Date().getTimezoneOffset(),
-      },
-    })
-  })
-
-  el.picked.addEventListener('change', e => {
-    const box = e.target as HTMLInputElement
-    if (!box.dataset.pick) return
-    if (box.checked) selected.add(box.dataset.pick)
-    else selected.delete(box.dataset.pick)
-    refreshEstimate()
-  })
-
-  el.commentary.addEventListener('change', () => {
-    if (!settings) return
-    settings.statsCommentary = el.commentary.checked
-    el.sCommentary.checked = el.commentary.checked
-    ctx.sendToBackend({ type: 'save_settings', settings: { statsCommentary: el.commentary.checked }, quiet: true })
-  })
-
-  el.go.addEventListener('click', () => {
-    if (!scan || busy) return
-    if (scan.depth !== 'stats' && !selected.size) return setStatus('Tick at least one chat, or switch to Stats.', 'error')
-    setStatus('')
-    busy = 'wrap'
-    renderBusy()
-    setProgress('Wrapping...')
-    ctx.sendToBackend({ type: 'wrap', scanId: scan.scanId, selected: [...selected], host: currentHostRef() })
-  })
-
-  // library
-  el.lib.addEventListener('click', e => {
-    const t = e.target as HTMLElement
-    const playBtn = t.closest<HTMLElement>('[data-play]')
-    const ren = t.closest<HTMLElement>('[data-rename]')
-    const del = t.closest<HTMLElement>('[data-delete]')
-    if (del) {
-      const id = del.dataset.delete!
-      twoTap(del, `del:${id}`, `${TRASH}<span>Sure?</span>`, () => ctx.sendToBackend({ type: 'delete_wrap', id }))
-    } else if (ren) {
-      const id = ren.dataset.rename!
-      const item = ren.closest('.lw-libitem')!
-      const w = library.find(x => x.id === id)
-      item.innerHTML = `<form class="lw-rename"><input type="text" maxlength="80" value="${esc(w?.title || '')}"><button class="lw-ghost lw-small" type="submit">Save</button><button class="lw-ghost lw-small" type="button" data-cancel>Cancel</button></form>`
-      const input = item.querySelector('input')!
-      input.focus()
-      input.select()
-      item.querySelector('form')!.addEventListener('submit', ev => {
-        ev.preventDefault()
-        if (input.value.trim()) ctx.sendToBackend({ type: 'rename_wrap', id, title: input.value })
-        else renderLibrary()
-      })
-      item.querySelector('[data-cancel]')!.addEventListener('click', renderLibrary)
-    } else if (playBtn) {
-      ctx.sendToBackend({ type: 'get_wrap', id: playBtn.dataset.play, play: true })
+  // ---------- output ----------
+  function outputTab(p: Project) {
+    const fmt = fmtOf(p)
+    const c = compileCard(p, fmt)
+    const blocks = COMPILED_LABELS.filter(([k]) => k !== 'name').map(([k, label]) => ({ k, label, text: compiledValue(c, k) })).filter(b => b.text.trim())
+    const total = blocks.reduce((n, b) => n + estTokens(b.text), 0)
+    const loreTok = p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0)
+    let html = `<div class="ls-doc">
+      <h1 class="ls-title" style="margin:0">${esc(c.name || p.name)}</h1>
+      <div class="ls-byline">
+        <span class="ls-pill">${esc(fmt?.name ?? p.formatId)}</span>
+        <span class="ls-pill">~${fmtTok(total)} tokens${loreTok ? ` + ${fmtTok(loreTok)} lore` : ''}</span>
+        ${p.lastApplied ? `<span class="ls-pill you"><span class="ls-dot"></span>Applied ${timeAgo(p.lastApplied.at)}</span>` : '<span class="ls-pill">Not applied yet</span>'}
+        <span class="ls-grow"></span>
+        <button class="ls-btn small" data-act="copy-all">${I.copy} Copy</button>
+        <button class="ls-btn small" data-act="open-export">${I.download} Export</button>
+        <button class="ls-btn small primary" data-act="open-apply">${I.apply} Apply</button>
+      </div>`
+    if (p.proposals.length) html += `<div class="ls-callout warn">${I.paw}<div>${p.proposals.length} suggestion${p.proposals.length === 1 ? ' is' : 's are'} not kept yet. This page shows the text as it is now.</div></div>`
+    const openC = p.comments.filter(x => !x.resolved && x.target.startsWith('out:'))
+    if (blocks.length) html += `<div class="ls-outline">${blocks.map(b => `<button class="ls-pill" data-act="jump" data-id="out-${b.k}">${esc(b.label)}</button>`).join('')}${p.lore.entries.length ? `<button class="ls-pill" data-act="jump" data-id="out-lore">Lorebook</button>` : ''}</div>`
+    else html += `<p class="ls-empty">Nothing written yet. The finished card appears here as you fill in the Sheet.</p>`
+    for (const b of blocks) {
+      const target = `out:${b.k}`
+      html += `<div class="ls-oblock" id="out-${b.k}">
+        <h2>${esc(b.label)} <span class="ls-tok">~${fmtTok(estTokens(b.text))}</span><span class="ls-grow"></span>
+          <button class="ls-icon" data-act="comment" data-for="${target}" title="Comment">${I.comment}</button>
+          <button class="ls-icon" data-act="copy-field" data-key="${b.k}" title="Copy">${I.copy}</button></h2>
+        <div class="ls-otext${b.k === 'description' && fmt?.style === 'xml' ? ' mono' : ''}" data-quote-src="${target}">${esc(b.text)}</div>
+        ${commentsFor(p, target)}
+      </div>`
     }
-  })
-  el.deleteAll.addEventListener('click', () => {
-    twoTap(el.deleteAll, 'del:all', `Tap again to delete all ${library.length}`, () => ctx.sendToBackend({ type: 'delete_all_wraps' }))
-  })
-
-  // slides editor
-  el.slides.addEventListener('click', e => {
-    const t = e.target as HTMLElement
-    const up = t.closest<HTMLElement>('[data-up]')
-    const down = t.closest<HTMLElement>('[data-down]')
-    const i = Number(up?.dataset.up ?? down?.dataset.down)
-    if (!Number.isInteger(i)) return
-    const j = up ? i - 1 : i + 1
-    if (j < 0 || j >= slidesDraft.length) return
-    ;[slidesDraft[i], slidesDraft[j]] = [slidesDraft[j], slidesDraft[i]]
-    renderSlides()
-  })
-  el.slides.addEventListener('input', e => {
-    const t = e.target as HTMLInputElement
-    if (t.dataset.title) slidesDraft[Number(t.dataset.title)].title = t.value
-    if (t.dataset.prompt) slidesDraft[Number(t.dataset.prompt)].prompt = t.value
-  })
-  el.slides.addEventListener('change', e => {
-    const t = e.target as HTMLInputElement
-    if (!t.dataset.toggle) return
-    slidesDraft[Number(t.dataset.toggle)].enabled = t.checked
-    t.closest('.lw-slide-row')?.classList.toggle('off', !t.checked)
-  })
-  el.slidesSave.addEventListener('click', () => ctx.sendToBackend({ type: 'save_settings', settings: { slides: slidesDraft } }))
-  el.slidesReset.addEventListener('click', () => twoTap(el.slidesReset, 'reset:slides', 'Sure?', () => ctx.sendToBackend({ type: 'reset_slides' })))
-
-  // hosts editor
-  el.hostEditors.addEventListener('click', e => {
-    const t = e.target as HTMLElement
-    const up = t.closest<HTMLElement>('[data-upload]')
-    const rm = t.closest<HTMLElement>('[data-unsprite]')
-    const reset = t.closest<HTMLElement>('[data-reset-host]')
-    if (up) {
-      uploadFor = up.dataset.upload!
-      el.file.value = ''
-      el.file.click()
-    } else if (rm) {
-      ctx.sendToBackend({ type: 'save_sprite', hostId: rm.dataset.unsprite, dataUrl: '' })
-    } else if (reset) {
-      const def = DEFAULT_HOSTS.find(h => h.id === reset.dataset.resetHost)
-      const card = el.hostEditors.querySelector<HTMLElement>(`[data-host-editor="${reset.dataset.resetHost}"]`)
-      if (!def || !card) return
-      for (const f of ['name', 'emoji', 'accent', 'prompt'] as const) {
-        const input = card.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${f}"]`)
-        if (input) input.value = def[f]
-      }
+    if (p.lore.entries.length) {
+      html += `<div class="ls-oblock" id="out-lore"><h2>Lorebook${p.lore.name ? `: ${esc(p.lore.name)}` : ''} <span class="ls-tok">~${fmtTok(loreTok)}</span><span class="ls-grow"></span><button class="ls-icon" data-act="comment" data-for="out:lore" title="Comment">${I.comment}</button></h2>
+        ${p.lore.entries.map(e => `<div class="ls-card"><h4>${esc(e.title || 'Untitled entry')} <span class="ls-status${e.constant ? ' const' : ''}">${e.disabled ? 'Off' : e.constant ? 'Always' : 'Keywords'}</span></h4>
+          ${splitKeys(e.keys).length ? `<div class="ls-ekeys" style="padding:0 0 6px;margin:0">${splitKeys(e.keys).map(k => `<span class="ls-key">${esc(k)}</span>`).join('')}</div>` : ''}
+          <div style="white-space:pre-wrap;font-size:13px">${esc(e.content) || '<span class="ls-empty">Empty</span>'}</div></div>`).join('')}
+        ${commentsFor(p, 'out:lore')}</div>`
     }
-  })
-  el.file.addEventListener('change', async () => {
-    const file = el.file.files?.[0]
-    if (!file || !uploadFor) return
+    if (openC.length === 0 && blocks.length) html += `<p class="ls-sub">Tip: select text in any block and press the comment button to quote it. Doodle reads open comments and can reply or fix them.</p>`
+    html += `</div>`
+    return html
+  }
+
+  // ---------- history ----------
+  function historyTab(p: Project) {
+    const q = S.hSearch.trim().toLowerCase()
+    const list = [...S.history].reverse().filter(c =>
+      (S.hFilter === 'all' || (S.hFilter === 'apply' ? c.kind === 'apply' : c.author === S.hFilter)) &&
+      (!q || c.label.toLowerCase().includes(q) || c.before.toLowerCase().includes(q) || c.after.toLowerCase().includes(q)))
+    const seenAt = S.session?.lastSeenChange?.[p.id] ?? 0
+    let html = `<div class="ls-doc">
+      <h1 class="ls-title" style="margin:0">History</h1>
+      <div class="ls-byline"><span class="ls-pill">${S.history.length} change${S.history.length === 1 ? '' : 's'}</span><span>Every edit by you and Doodle, newest first. Undo anything.</span></div>
+      <div class="ls-hfilters">
+        <span class="ls-seg">${(['all', 'you', 'doodle', 'apply'] as const).map(f => `<button class="${S.hFilter === f ? 'on' : ''}" data-act="hfilter" data-f="${f}">${f === 'all' ? 'All' : f === 'you' ? 'You' : f === 'doodle' ? 'Doodle' : 'Applied'}</button>`).join('')}</span>
+        <input class="ls-input" style="flex:1;min-width:140px" data-fkey="hsearch" data-role="hsearch" placeholder="Search changes…" value="${esc(S.hSearch)}">
+      </div>`
+    if (!list.length) html += `<p class="ls-empty">No changes match.</p>`
+    let day = ''
+    let seenDrawn = false
+    for (const c of list) {
+      const d = dayLabel(c.ts)
+      if (d !== day) { day = d; html += `<div class="ls-hday">${esc(d)}</div>` }
+      if (!seenDrawn && seenAt && c.ts <= seenAt && S.session) { seenDrawn = true; html += `<div class="ls-seen">Doodle last read the sheet here</div>` }
+      const open = S.openChanges.has(c.id)
+      const canUndo = !c.reverted && ['text', 'add', 'remove', 'move', 'import'].includes(c.kind) && !['project:avatar', 'project:new', 'project:file', 'project:apply'].includes(c.target)
+      html += `<div class="ls-hrow${c.reverted ? ' reverted' : ''}">
+        <div class="ls-hmain" data-act="change-toggle" data-id="${c.id}">
+          <span class="ls-hwho ${c.author}">${c.author === 'doodle' ? I.paw : c.author === 'you' ? 'Y' : '•'}</span>
+          <span class="ls-hlabel">${esc(c.label)}${c.reverted ? ' <span class="ls-sub">(undone)</span>' : ''}</span>
+          <span class="ls-htime">${clockTime(c.ts)}</span>
+          ${canUndo ? `<button class="ls-btn small ghost" data-act="revert" data-id="${c.id}" title="Undo this change">${I.undo}</button>` : ''}
+        </div>
+        ${open ? `<div class="ls-hdiff">${changeDetail(c)}</div>` : ''}
+      </div>`
+    }
+    html += `</div>`
+    return html
+  }
+
+  function pretty(s: string) {
     try {
-      const dataUrl = await readImage(file)
-      ctx.sendToBackend({ type: 'save_sprite', hostId: uploadFor, dataUrl })
-    } catch (err: any) {
-      hostsStatus(err?.message || 'That image did not work.')
-    }
-  })
-  el.hostsSave.addEventListener('click', () => ctx.sendToBackend({ type: 'save_settings', settings: collectHosts() }))
-  el.hostsReset.addEventListener('click', () => twoTap(el.hostsReset, 'reset:hosts', 'Sure?', () => ctx.sendToBackend({ type: 'reset_hosts' })))
-
-  // settings
-  el.sRefresh.addEventListener('click', () => ctx.sendToBackend({ type: 'init' }))
-  el.sSave.addEventListener('click', () => {
-    const optNum = (i: HTMLInputElement) => (i.value.trim() === '' ? null : Number(i.value))
-    ctx.sendToBackend({
-      type: 'save_settings',
-      settings: {
-        connectionId: el.sConn.value,
-        noReasoning: el.sNoReason.checked,
-        temperature: Number(el.sTemp.value),
-        maxTokens: optNum(el.sMax),
-        topP: optNum(el.sTopP),
-        topK: optNum(el.sTopK),
-        minP: optNum(el.sMinP),
-        repetitionPenalty: optNum(el.sRep),
-        frequencyPenalty: optNum(el.sFreq),
-        presencePenalty: optNum(el.sPres),
-        topCharCount: Number(el.sTopchars.value),
-        chatsPerChar: Number(el.sPerchar.value),
-        sampleCount: Number(el.sSample.value),
-        slideSeconds: Number(el.sSecs.value),
-        statsCommentary: el.sCommentary.checked,
-      },
-    })
-  })
-
-  // Reload when Lumiwrap's permissions change (e.g. granted after install).
-  const offPerm = ctx.events.on('SPINDLE_PERMISSION_CHANGED', (payload: unknown) => {
-    const d = payload as { extensionId?: string }
-    if (!d?.extensionId || d.extensionId === ctx.manifest?.identifier) ctx.sendToBackend({ type: 'init' })
-  })
-  const offActivate = tab.onActivate(() => {
-    if (!characters.length || missing.length) ctx.sendToBackend({ type: 'init' })
-  })
-
-  // ---------- backend messages ----------
-  const unsub = ctx.onBackendMessage((msg: any) => {
-    switch (msg?.type) {
-      case 'init_data':
-        settings = msg.settings
-        characters = msg.characters || []
-        connections = msg.connections || []
-        sprites = msg.sprites || {}
-        missing = msg.missing || []
-        initErrors = msg.errors || []
-        slidesDraft = (settings?.slides || DEFAULT_SLIDES).map(s => ({ ...s }))
-        renderAll()
-        break
-      case 'settings_saved':
-        settings = msg.settings
-        slidesDraft = settings!.slides.map(s => ({ ...s }))
-        renderSettings()
-        renderSlides()
-        renderHostEditors()
-        renderHostPicker()
-        refreshEstimate()
-        break
-      case 'sprites':
-        sprites = msg.sprites || {}
-        hostsStatus('')
-        renderHostEditors()
-        renderHostPicker()
-        renderLibrary()
-        break
-      case 'progress':
-        if (msg.stage === 'idle') {
-          player?.setBusy('')
-          busy = ''
-          setProgress('')
-          renderBusy()
-        } else if (msg.stage === 'expose') {
-          player?.setBusy(msg.text)
-        } else {
-          setProgress(msg.text, msg.done, msg.total)
-        }
-        break
-      case 'scan_result':
-        scan = { scanId: msg.scanId, stats: msg.stats, picked: msg.picked || [], depth: msg.depth, estimate: msg.estimate }
-        selected = new Set(scan.picked.map(p => p.id))
-        busy = ''
-        setProgress('')
-        renderResult()
-        break
-      case 'estimate':
-        if (scan && msg.scanId === scan.scanId) {
-          scan.estimate = msg.estimate
-          renderEstimate()
-        }
-        break
-      case 'wrap_ready':
-        busy = ''
-        setProgress('')
-        renderBusy()
-        play(msg.wrap as Wrap)
-        break
-      case 'wrap_data':
-        if (msg.play) play(msg.wrap as Wrap)
-        break
-      case 'library':
-        library = msg.wraps || []
-        renderLibrary()
-        break
-      case 'wrap_deleted':
-        if (player && playerWrapId === msg.id) player.close()
-        break
-      case 'expose_estimate': {
-        if (!player || !pendingExpose || msg.chatId !== pendingExpose.chatId) break
-        player.setBusy('')
-        const ex = pendingExpose
-        const cost = msg.cached ? `about ${fmt(msg.tokens)} tokens (this chat's summary is already cached)` : `about ${fmt(msg.tokens)} tokens to read the whole chat`
-        player.ask(`Expose this chat? That's ${cost}.`, 'Expose me').then(ok => {
-          if (ok) ctx.sendToBackend({ type: 'expose_run', wrapId: ex.wrapId, chatId: ex.chatId })
-          pendingExpose = null
-        })
-        break
+      const v = JSON.parse(s)
+      if (v && typeof v === 'object') {
+        if ('body' in v && 'title' in v) return `${v.title}\n\n${v.body}`
+        if ('content' in v && 'keys' in v) return `${v.title || 'Untitled'}\nKeywords: ${v.keys}\n\n${v.content}`
+        if ('text' in v) return v.text
+        if ('sections' in v) return (v.descriptionMode === 'raw' ? v.rawDescription : v.sections.map((x: any) => `## ${x.title}\n${x.body}`).join('\n\n')) + `\n\n(format: ${v.formatId})`
+        if ('card' in v) return `Card: ${v.card.name}\n\n` + (v.descriptionMode === 'raw' ? v.rawDescription : v.sections.map((x: any) => `## ${x.title}\n${x.body}`).join('\n\n'))
+        if ('lore' in v) return `Lorebook: ${v.lore.name}\n` + v.lore.entries.map((e: any) => `- ${e.title || 'Untitled'}`).join('\n')
       }
-      case 'expose_done':
-        if (player && msg.wrap?.id === playerWrapId) player.updateWrap(msg.wrap, msg.slideIndex)
-        break
-      case 'error':
-        if (msg.where === 'expose' && player) {
-          player.setBusy('')
-          player.ask(msg.message || 'Something went wrong.', 'OK')
-          break
+      return String(v)
+    } catch { return s }
+  }
+
+  function changeDetail(c: Change) {
+    if (c.kind === 'apply' || c.target === 'project:new' || c.target === 'project:file' || c.target === 'project:avatar') return `<span class="ls-sub">${esc(c.label)}</span>`
+    if (c.kind === 'add') return `<ins>${esc(pretty(c.after))}</ins>`
+    if (c.kind === 'remove') return `<del>${esc(pretty(c.before))}</del>`
+    if (c.kind === 'move') return `<span class="ls-sub">From position ${Number(c.before) + 1} to ${Number(c.after) + 1}</span>`
+    return diffHtml(pretty(c.before), pretty(c.after))
+  }
+
+  // ---------- doodle ----------
+  function sessionOptions() {
+    const p = S.project
+    const mine = S.sessions.filter(s => p && s.projectIds.includes(p.id))
+    const others = S.sessions.filter(s => !p || !s.projectIds.includes(p.id))
+    const opt = (s: SessionSummary) => `<option value="${s.id}"${S.session?.id === s.id ? ' selected' : ''}>${esc(s.title)}${p?.defaultSessionId === s.id ? ' ★' : ''} (${s.messageCount})</option>`
+    let html = `<option value="">${S.session ? 'Start a new chat…' : 'New chat'}</option>`
+    if (mine.length) html += `<optgroup label="This project">${mine.map(opt).join('')}</optgroup>`
+    if (others.length) html += `<optgroup label="Other chats">${others.map(opt).join('')}</optgroup>`
+    return html
+  }
+
+  function doodlePane() {
+    const p = S.project
+    if (!p) return `<div class="ls-ddempty"><div class="ls-ddface">${I.doodle}</div><p>Open a project and Doodle can help with it.</p></div>`
+    const s = S.session
+    const linked = s ? s.projectIds.map(id => S.projects.find(x => x.id === id)).filter(Boolean) as ProjectSummary[] : []
+    const linkedHere = !!s && s.projectIds.includes(p.id)
+    return `<div class="ls-dd">
+      <div class="ls-ddbar">
+        <select class="ls-input" data-change="session" title="Doodle chats">${sessionOptions()}</select>
+        <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
+        <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
+        ${S.menu === 'session' ? `<div class="ls-menu" style="right:0">
+          ${s ? `<button data-act="session-rename">${I.edit} Rename chat</button>
+          <button data-act="open-pin">${I.pin} ${s.pinnedChat ? 'Change pinned roleplay chat' : 'Pin a roleplay chat'}</button>
+          <button data-act="session-link" data-linked="${!linkedHere}">${I.link} ${linkedHere ? 'Unlink from this project' : 'Link to this project'}</button>
+          ${linkedHere && p.defaultSessionId !== s.id ? `<button data-act="session-default">★ Open with this project</button>` : ''}
+          <button data-act="compact-now">Summarize older messages</button>
+          ${s.summary ? `<button data-act="clear-summary">Forget the summary</button>` : ''}
+          <hr>` : ''}
+          <button data-act="open-instructions">${I.edit} Instructions for Doodle</button>
+          <button data-act="prompt-preview">${I.eye} See what Doodle sees</button>
+          <button data-act="open-settings" data-section="doodle">${I.gear} Doodle's settings</button>
+          ${s ? `<hr><button data-act="session-delete" style="color:var(--ls-danger)">${I.trash} ${S.armed === 'sdel' ? 'Tap again to delete' : 'Delete this chat'}</button>` : ''}
+        </div>` : ''}</div>
+      </div>
+      ${s ? `<div class="ls-ddsub">
+        ${linked.map(x => `<span class="ls-pill${x.id === p.id ? ' you' : ''}" title="Linked project">${I.link} ${esc(x.name)}</span>`).join('')}
+        ${s.pinnedChat ? `<span class="ls-pill doodle" title="Doodle reads these messages">${I.pin} ${esc(s.pinnedChat.chatName)} · ${s.pinnedChat.from}-${s.pinnedChat.to}<button class="ls-btn small ghost" style="padding:0 2px" data-act="unpin" title="Unpin">${I.x}</button></span>` : ''}
+        ${s.summary ? `<span class="ls-pill" title="${esc(s.summary)}">Summary of ${s.summarizedCount} older messages</span>` : ''}
+        <span class="ls-grow"></span><span class="ls-usage">${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` / ${fmtTok(S.settings.spendCapTokens)}` : ''}</span>
+      </div>` : ''}
+      <div class="ls-thread-list">${threadHtml()}</div>
+      <div class="ls-composer">
+        ${S.composer.files.length ? `<div class="ls-atts" style="margin:0 0 6px">${S.composer.files.map((f, i) => `<span class="ls-att">${f.preview ? `<img src="${f.preview}" alt="">` : I.clip}<span>${esc(f.name)}</span><button class="ls-btn small ghost" style="padding:0" data-act="unattach" data-i="${i}">${I.x}</button></span>`).join('')}</div>` : ''}
+        <div class="ls-cbox">
+          <textarea rows="1" data-fkey="composer" data-role="composer" placeholder="Ask Doodle… (Enter to send, Shift+Enter for a new line)">${esc(S.composer.text)}</textarea>
+          <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
+          ${sendBtn()}
+        </div>
+      </div>
+    </div>`
+  }
+
+  function sendBtn() {
+    return S.running
+      ? `<button class="ls-send stop" data-act="stop" title="Stop">${I.stop}</button>`
+      : `<button class="ls-send" data-act="send" title="Send">${I.send}</button>`
+  }
+
+  function threadHtml() {
+    const s = S.session
+    let html = ''
+    if (!s || !s.messages.length) {
+      html += `<div class="ls-ddempty"><div class="ls-ddface">${I.doodle}</div>
+        <p><b>Hi, I'm Doodle!</b><br>I can draft sections, tidy what you wrote, build lore entries, and read a roleplay chat to make a card from it.</p>
+        <div class="ls-suggests">
+          ${['Help me start a new character. Ask me a few questions first.', 'Read the sheet and tell me what is weak or missing.', 'Make lore entries for the places and people mentioned in this card.']
+            .map(t => `<button class="ls-btn small" data-act="chip" data-draft="${esc(t)}">${esc(t)}</button>`).join('')}
+        </div></div>`
+    } else {
+      for (const m of s.messages) html += m.role === 'user' ? userMsg(m) : doodleMsg(m, m === s.messages[s.messages.length - 1])
+    }
+    for (const a of S.approvals.filter(x => !s || x.sessionId === s.id)) {
+      html += `<div class="ls-card" style="border-color:var(--ls-doodle)"><h4>${I.paw} Doodle needs your OK</h4><div>${esc(a.summary)}</div>
+        <div class="ls-row" style="margin-top:8px"><button class="ls-btn small primary" data-act="approve" data-id="${a.id}" data-ok="true">Allow</button><button class="ls-btn small" data-act="approve" data-id="${a.id}" data-ok="false">Don't</button></div></div>`
+    }
+    return html
+  }
+
+  function attChips(m: DoodleMessage) {
+    if (!m.attachments.length) return ''
+    return `<div class="ls-atts" style="justify-content:flex-end">${m.attachments.map(a => `<span class="ls-att" title="${esc(a.name)} · ${fmtBytes(a.size)}">${a.kind === 'image' ? I.image : I.clip}<span>${esc(a.name)}</span></span>`).join('')}</div>`
+  }
+
+  function userMsg(m: DoodleMessage) {
+    return `<div class="ls-msg user"><div style="max-width:85%;display:flex;flex-direction:column;align-items:flex-end">
+      <div class="ls-bubble">${esc(m.text)}</div>${attChips(m)}
+      ${!S.running ? `<button class="ls-btn small ghost" style="padding:0 4px" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button>` : ''}
+    </div></div>`
+  }
+
+  function doodleMsg(m: DoodleMessage, last: boolean) {
+    const live = last && S.running
+    const ask = m.ask
+    let askHtml = ''
+    if (ask) {
+      const picks = S.askPicks.get(ask.id) ?? ask.questions.map(() => new Set<string>())
+      const answered = !!ask.answers
+      askHtml = `<div class="ls-card">${ask.questions.map((q, qi) => `
+        ${q.header ? `<div class="ls-sub" style="text-transform:uppercase;letter-spacing:.06em;font-size:10.5px">${esc(q.header)}</div>` : ''}
+        <h4>${esc(q.question)}</h4>
+        <div class="ls-opts">${q.options.map(o => {
+          const on = answered ? (ask.answers![qi] ?? []).includes(o) : picks[qi]?.has(o)
+          return `<button class="ls-opt${on ? ' on' : ''}" ${answered ? 'disabled' : `data-act="ask-pick" data-id="${ask.id}" data-q="${qi}" data-o="${esc(o)}" data-multi="${q.multi}"`}>${esc(o)}</button>`
+        }).join('')}</div>
+        ${!answered ? `<input class="ls-input" data-fkey="ask-${ask.id}-${qi}" data-role="ask-other" data-id="${ask.id}" data-q="${qi}" placeholder="Or type your own answer">` : ''}`).join('')}
+        ${!answered ? `<div class="ls-row" style="margin-top:8px"><button class="ls-btn small primary" data-act="ask-send" data-id="${ask.id}">Answer</button><button class="ls-btn small ghost" data-act="ask-skip" data-id="${ask.id}">Skip</button></div>` : `<div class="ls-sub">Answered</div>`}
+      </div>`
+    }
+    return `<div class="ls-msg"><span class="ls-ddface">${I.doodle}</span><div class="ls-dbody">
+      <div class="ls-dname">Doodle <span class="ls-sub">${clockTime(m.ts)}</span>${m.usage && (m.usage.prompt || m.usage.completion) ? `<span class="ls-usage">${fmtTok(m.usage.prompt)} in · ${fmtTok(m.usage.completion)} out</span>` : ''}</div>
+      ${m.reasoning ? `<details class="ls-reason"${live && !m.text ? ' open' : ''}><summary>Thinking</summary><pre>${esc(m.reasoning)}</pre></details>` : ''}
+      ${m.text ? `<div class="ls-dtext">${md(m.text)}</div>` : ''}
+      ${m.tools.length ? `<div class="ls-tools">${m.tools.map(t => `<div class="ls-toolev ${t.status}"><span class="ls-dot"></span><span>${esc(t.summary)}</span></div>`).join('')}</div>` : ''}
+      ${askHtml}
+      ${live && !ask?.questions.length ? `<span class="ls-typing"><i></i><i></i><i></i></span>` : ''}
+      ${m.error ? `<div class="ls-err">${esc(m.error)}</div>` : ''}
+      ${!live && !S.running ? `<button class="ls-btn small ghost" style="padding:0 4px" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button>` : ''}
+    </div></div>`
+  }
+
+  // ---------- overlays ----------
+  function overlayHtml() {
+    const o = S.overlay
+    if (!o) return ''
+    const frame = (title: string, bodyHtml: string, foot = '') => `<div class="ls-overlay" role="dialog" aria-label="${esc(title)}">
+      <div class="ls-ohead"><h2>${esc(title)}</h2><button class="ls-icon" data-act="close-overlay" title="Close">${I.x}</button></div>
+      <div class="ls-obody"><div class="ls-inner">${bodyHtml}</div></div>${foot ? `<div class="ls-ofoot">${foot}</div>` : ''}</div>`
+    switch (o.kind) {
+      case 'projects': return frame('Projects', projectsOverlay())
+      case 'picker': return frame(o.mode === 'edit' ? 'Pick a card to edit' : 'Start from a library card', pickerOverlay(o))
+      case 'books': return frame('Load a lorebook', booksOverlay(o))
+      case 'pin': return frame('Pin a roleplay chat', pinOverlay(o), o.chat ? `<button class="ls-btn" data-act="pin-back">Back</button><button class="ls-btn primary" data-act="pin-save">Pin these messages</button>` : '')
+      case 'apply': return frame('Apply to your library', applyOverlay(o), o.preview ? `<button class="ls-btn" data-act="close-overlay">Cancel</button><button class="ls-btn primary" data-act="apply-commit" ${o.busy ? 'disabled' : ''}>${o.busy ? 'Applying…' : 'Apply'}</button>` : '')
+      case 'settings': return frame('Settings', settingsOverlay(o), `<button class="ls-btn" data-act="close-overlay">Close</button><button class="ls-btn primary" data-act="settings-save">Save settings</button>`)
+      case 'format': return frame(o.draft.builtin ? 'Format' : 'Edit format', formatOverlay(o), o.draft.builtin ? '' : `<button class="ls-btn" data-act="open-settings" data-section="formats">Cancel</button><button class="ls-btn primary" data-act="format-save">Save format</button>`)
+      case 'prompt': return frame('What Doodle sees', o.text === null ? '<p class="ls-empty">Loading…</p>' : `<p class="ls-sub">This is the system prompt for the next message, built from Doodle's settings, the project and recent changes. Chat messages follow it.</p><div class="ls-pre">${esc(o.text)}</div>`)
+      case 'instructions': return frame('Instructions for Doodle', instructionsOverlay(), `<button class="ls-btn" data-act="close-overlay">Close</button><button class="ls-btn primary" data-act="instructions-save">Save</button>`)
+      case 'export': return frame('Export', exportOverlay())
+    }
+  }
+
+  function projectsOverlay() {
+    const cur = S.project?.id
+    return `<div class="ls-row" style="margin-bottom:14px">
+        <input class="ls-input" style="flex:1;min-width:160px" data-fkey="newproj" data-role="newproj-name" placeholder="New project name">
+        <select class="ls-input" style="width:auto" data-role="newproj-format">${S.formats.filter(f => f.enabled).map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select>
+        <button class="ls-btn primary" data-act="new-project">${I.plus} New</button>
+      </div>
+      <div class="ls-row" style="margin-bottom:16px">
+        <button class="ls-btn" data-act="open-picker" data-mode="new">${I.user} From a library card</button>
+        <button class="ls-btn" data-act="import-card">${I.upload} Import a card file</button>
+      </div>
+      <div class="ls-list">${S.projects.length ? S.projects.map(p => `<div class="ls-litem${p.id === cur ? ' on' : ''}">
+        <button class="ls-btn ghost ls-lmain" style="justify-content:flex-start;text-align:left;padding:0" data-act="open-project" data-id="${p.id}">
+          <span style="display:flex;flex-direction:column;min-width:0"><span class="ls-lname">${esc(p.name)}</span>
+          <span class="ls-sub">${p.mode === 'edit' ? `Editing ${esc(p.characterName)}` : 'New card'} · ${p.sectionCount} sections · ${p.entryCount} lore · ${timeAgo(p.updatedAt)}</span></span></button>
+        <button class="ls-btn small ghost" data-act="rename-project" data-id="${p.id}" title="Rename">${I.edit}</button>
+        <button class="ls-btn small ghost" data-act="dup-project" data-id="${p.id}" title="Duplicate">${I.copy}</button>
+        ${armBtn('pdel:' + p.id, I.trash, 'delete-project', `data-id="${p.id}" title="Delete project"`, 'ls-btn small ghost')}
+      </div>`).join('') : '<p class="ls-empty">No projects yet.</p>'}</div>`
+  }
+
+  function pickerOverlay(o: Extract<Overlay, { kind: 'picker' }>) {
+    return `<input class="ls-input" data-fkey="picker-search" data-role="picker-search" placeholder="Search your characters…" value="${esc(o.search)}">
+      ${o.mode === 'new' ? `<label class="ls-check" style="margin-top:8px"><input type="checkbox" data-change="picker-lore" ${o.withLore ? 'checked' : ''}> Also load its first attached lorebook</label>` : `<p class="ls-sub" style="margin:8px 0 0">The card's fields replace what's in this project's sheet. You can undo it from History.</p>`}
+      ${o.results === null ? '<p class="ls-empty">Loading…</p>' : !o.results.length ? '<p class="ls-empty">No characters found.</p>' : `<div class="ls-picker">${o.results.map(c => {
+        const url = c.avatar_url || characterAvatarUrl(c.id, c.image_id)
+        return `<button class="ls-pick" data-act="pick-character" data-id="${c.id}"><img src="${esc(url)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(c.name)}</span>${c.books ? `<span class="ls-sub">${I.book} ${c.books}</span>` : ''}</button>`
+      }).join('')}</div>${o.total > o.results.length ? `<p class="ls-sub">Showing ${o.results.length} of ${o.total}. Search to narrow it down.</p>` : ''}`}`
+  }
+
+  function booksOverlay(o: Extract<Overlay, { kind: 'books' }>) {
+    return `<p class="ls-sub" style="margin-top:0">Loading replaces this project's lore entries with the lorebook's. Apply then updates that lorebook. You can undo it from History.</p>
+      ${o.results === null ? '<p class="ls-empty">Loading…</p>' : !o.results.length ? '<p class="ls-empty">No lorebooks in your library.</p>' :
+      `<div class="ls-list">${o.results.map(b => `<button class="ls-litem" data-act="pick-book" data-id="${b.id}">${I.book}<span class="ls-lmain"><span class="ls-lname">${esc(b.name)}</span><span class="ls-sub">${timeAgo(b.updated_at)}</span></span></button>`).join('')}</div>`}`
+  }
+
+  function pinOverlay(o: Extract<Overlay, { kind: 'pin' }>) {
+    if (o.chat) {
+      return `<p><b>${esc(o.chat.name)}</b> with ${esc(o.chat.characterName)}</p>
+        <p class="ls-sub">${o.length === null ? 'Counting messages…' : `${o.length} messages. Doodle reads up to ${S.settings?.chatReadLimit ?? 60} at a time (change that in settings) and can read other ranges when asked.`}</p>
+        <div class="ls-grid"><label class="ls-field">From message<input class="ls-input" type="number" min="0" data-role="pin-from" value="${o.from}"></label>
+        <label class="ls-field">To message<input class="ls-input" type="number" min="0" data-role="pin-to" value="${o.to}"></label></div>`
+    }
+    const p = S.project
+    return `${p?.characterId ? `<label class="ls-check" style="margin-bottom:10px"><input type="checkbox" data-change="pin-only" ${o.onlyCard ? 'checked' : ''}> Only chats with ${esc(p.characterName)}</label>` : ''}
+      ${o.results === null ? '<p class="ls-empty">Loading…</p>' : !o.results.length ? '<p class="ls-empty">No chats found.</p>' :
+      `<div class="ls-list">${o.results.map(c => `<button class="ls-litem" data-act="pin-pick" data-id="${c.id}"><span class="ls-lmain"><span class="ls-lname">${esc(c.name || 'Chat')}</span><span class="ls-sub">${esc(c.characterName)} · ${timeAgo(c.updated_at)}</span></span></button>`).join('')}</div>`}`
+  }
+
+  function applyOverlay(o: Extract<Overlay, { kind: 'apply' }>) {
+    const pv = o.preview
+    if (!pv) return '<p class="ls-empty">Checking your library…</p>'
+    let html = ''
+    if (o.note) html += `<div class="ls-callout warn">${I.paw}<div>${esc(o.note)}</div></div>`
+    if (pv.missingCharacter) html += `<div class="ls-callout warn">The card this project was editing is gone from your library. Applying will create a new one.</div>`
+    html += `<p>${pv.target.kind === 'update' ? `Updates <b>${esc(pv.target.name)}</b> in your library.` : `Creates a new character, <b>${esc(pv.target.name || 'Untitled')}</b>.`} Only ticked items are written.</p>`
+    if (S.project?.proposals.length) html += `<div class="ls-callout warn">${I.paw}<div>${S.project.proposals.length} Doodle suggestion${S.project.proposals.length === 1 ? ' is' : 's are'} not kept yet and won't be applied.</div></div>`
+    html += `<div class="ls-set"><h3>Card fields</h3>`
+    const changed = pv.fields.filter((f: any) => f.changed)
+    if (!changed.length) html += `<p class="ls-sub">No field differs from the library card.</p>`
+    for (const f of pv.fields) {
+      if (!f.changed) continue
+      html += `<details class="ls-afield"><summary>
+        <input type="checkbox" data-change="apply-field" data-key="${f.key}" ${o.fields.has(f.key) ? 'checked' : ''} onclick="event.stopPropagation()">
+        <b class="ls-grow">${esc(f.label)}</b>
+        ${f.clears ? '<span class="ls-tag warn">clears it</span>' : f.before ? '<span class="ls-tag chg">changed</span>' : '<span class="ls-tag new">new</span>'}</summary>
+        <div class="ls-hdiff">${diffHtml(f.before, f.after)}</div></details>`
+    }
+    const same = pv.fields.filter((f: any) => !f.changed && f.before).length
+    if (same) html += `<p class="ls-sub">${same} field${same === 1 ? '' : 's'} already match the library.</p>`
+    html += `</div>`
+    if (pv.avatar) html += `<div class="ls-set"><h3>Avatar</h3><label class="ls-check"><input type="checkbox" data-change="apply-avatar" ${o.avatar ? 'checked' : ''}> Set the avatar image</label></div>`
+    if (pv.lore.entries.length || pv.lore.remoteOnly.length) {
+      const counts = { create: 0, update: 0, same: 0 } as Record<string, number>
+      for (const e of pv.lore.entries) counts[e.action]++
+      html += `<div class="ls-set"><h3>Lorebook</h3>
+        <label class="ls-check"><input type="checkbox" data-change="apply-lore" ${o.lore ? 'checked' : ''}> ${pv.lore.book ? `Update <b>${esc(pv.lore.book.name)}</b>` : `Create <b>${esc(pv.lore.bookName)}</b>`}${pv.lore.link ? ' and attach it to the character' : ''}</label>
+        <p class="ls-sub">${counts.create} new · ${counts.update} changed · ${counts.same} unchanged</p>
+        <div class="ls-list">${pv.lore.entries.filter((e: any) => e.action !== 'same').map((e: any) => `<div class="ls-row"><span class="ls-tag ${e.action === 'create' ? 'new' : 'chg'}">${e.action === 'create' ? 'new' : 'changed'}</span>${esc(e.title)}</div>`).join('')}</div>
+        ${pv.lore.remoteOnly.length ? `<p class="ls-sub" style="margin-top:10px">These entries are in the library lorebook but not in this project. Tick any you want deleted:</p>
+          ${pv.lore.remoteOnly.map((e: any) => `<label class="ls-check"><input type="checkbox" data-change="apply-delremote" data-id="${e.id}" ${o.deleteRemote.has(e.id) ? 'checked' : ''}> ${esc(e.title)}</label>`).join('')}` : ''}
+      </div>`
+    }
+    return html
+  }
+
+  function settingsOverlay(o: Extract<Overlay, { kind: 'settings' }>) {
+    const s = S.settings!
+    const d = S.defaults!
+    const sec = (id: string, title: string, html: string) => `<details class="ls-details ls-set" ${o.section === id ? 'open' : ''} data-section="${id}"><summary>${esc(title)}</summary><div style="padding:6px 0 4px">${html}</div></details>`
+    const num = (key: string, label: string, value: number | null, hint: string, min = 0) => `<label class="ls-field">${esc(label)}<input class="ls-input" type="number" min="${min}" data-s="${key}" value="${value ?? ''}" placeholder="${esc(hint)}"></label>`
+    const check = (key: string, label: string, on: boolean, hint = '') => `<label class="ls-check" style="margin:6px 0"><input type="checkbox" data-s="${key}" ${on ? 'checked' : ''}> ${esc(label)}</label>${hint ? `<p class="ls-sub" style="margin:0 0 8px 22px">${esc(hint)}</p>` : ''}`
+    const select = (key: string, label: string, value: string, options: Array<[string, string]>) => `<label class="ls-field">${esc(label)}<select class="ls-input" data-s="${key}">${options.map(([v, l]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
+    return [
+      sec('doodle', 'Doodle', `
+        <label class="ls-field">Persona<textarea class="ls-input" data-s="persona" rows="10">${esc(s.persona)}</textarea></label>
+        <div class="ls-row"><button class="ls-btn small ghost" data-act="reset-persona">Reset to the default Doodle</button></div>
+        <label class="ls-field" style="margin-top:12px">Core instructions <span class="ls-sub">(how she edits; leave as is unless you know you want to change it)</span>
+          <textarea class="ls-input" data-s="systemPromptOverride" rows="10">${esc(s.systemPromptOverride ?? d.body)}</textarea></label>
+        <div class="ls-row"><button class="ls-btn small ghost" data-act="reset-body">Reset core instructions</button></div>
+        <label class="ls-field" style="margin-top:12px">Standing instructions <span class="ls-sub">(apply to every project)</span><textarea class="ls-input" data-s="standingInstructions" rows="4" placeholder="e.g. Always write in third person. Never use the word 'smirk'.">${esc(s.standingInstructions)}</textarea></label>`),
+      sec('model', 'Connection and model', `
+        ${select('connectionId', 'Connection', s.connectionId ?? '', [['', 'Lumiverse default connection'], ...S.connections.map(c => [c.id, `${c.name} (${c.model})${c.isDefault ? ' · default' : ''}`] as [string, string])])}
+        ${select('reasoningEffort', 'Reasoning', s.reasoningEffort, [['inherit', 'Use the connection\'s setting'], ['off', 'Off'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Max']])}
+        ${check('showReasoning', 'Show Doodle\'s thinking in the chat', s.showReasoning)}
+        <p class="ls-sub">Samplers left blank use the connection's own values.</p>
+        <div class="ls-grid">${SAMPLER_DEFS.map(def => `<label class="ls-field">${esc(def.label)}<input class="ls-input" type="number" step="${def.step}" min="${def.min}" max="${def.max}" data-sampler="${def.key}" value="${s.samplers[def.key] ?? ''}" placeholder="${def.hint}"></label>`).join('')}</div>`),
+      sec('behaviour', 'How Doodle edits', `
+        ${check('requireChangeApproval', 'Doodle\'s edits wait for me to keep them', s.requireChangeApproval, 'On: her text changes appear as suggestions inside each field, and deletions ask first. Off: she edits directly and you undo from History.')}
+        ${check('parallelToolCalls', 'Let her do several edits in one step', s.parallelToolCalls)}
+        <div class="ls-grid">
+          ${num('maxToolRounds', 'Max steps per reply', s.maxToolRounds, '12', 1)}
+          ${num('chatReadLimit', 'Chat messages per read', s.chatReadLimit, '60', 5)}
+          ${num('askMaxQuestions', 'Max questions per ask', s.askMaxQuestions, '4', 1)}
+          ${num('askMaxOptions', 'Max options per question', s.askMaxOptions, '4', 2)}
+          ${num('askHeaderMaxChars', 'Question label length', s.askHeaderMaxChars, '12', 4)}
+          ${num('askTimeoutMinutes', 'Minutes to wait for answers', s.askTimeoutMinutes, '10 (0 = forever)')}
+        </div>
+        <label class="ls-field">Tool rules <span class="ls-sub">(JSON list. "deny" blocks a tool, "approve" asks you first. * works as a wildcard.)</span>
+          <textarea class="ls-input mono" data-s="hooks" rows="5" style="font-family:var(--ls-mono);font-size:12px" placeholder='[{"tool":"remove_*","effect":"approve"},{"tool":"set_format","effect":"deny","message":"Ask me in chat instead"}]'>${esc(s.hooks.length ? JSON.stringify(s.hooks, null, 2) : '')}</textarea></label>
+        <p class="ls-sub">Tools: view_sheet, edit_field, replace_text, append_text, add_section, rename_section, move_section, remove_section, add_greeting, remove_greeting, add_lore_entry, set_lore_entry_options, remove_lore_entry, set_format, sort_raw_description, reply_comment, resolve_comment, ask_user, list_library_characters, read_library_character, list_world_books, read_world_book, read_chat, open_apply_review.</p>`),
+      sec('prompt', 'Jailbreak and caching', `
+        <label class="ls-field">Jailbreak text<textarea class="ls-input" data-s="jailbreak" rows="4">${esc(s.jailbreak)}</textarea></label>
+        ${select('jailbreakPlacement', 'Where it goes', s.jailbreakPlacement, [['system_suffix', 'End of the system prompt'], ['user_suffix', 'End of your latest message'], ['assistant_prefill', 'Doodle\'s reply prefill']])}
+        ${select('cacheMode', 'Prompt caching', s.cacheMode, [['off', 'Off'], ['system_only', 'Cache the system prompt'], ['full', 'Cache the system prompt and history']])}
+        <p class="ls-sub">Caching only helps on providers that support it, like Claude.</p>`),
+      sec('context', 'Context and limits', `
+        ${check('autoCompaction', 'Summarize older messages automatically when the chat gets long', s.autoCompaction)}
+        <div class="ls-grid">
+          ${num('toolOutputCapTokens', 'Tool output cap (tokens)', s.toolOutputCapTokens, 'No cap', 1)}
+          ${num('autoRetries', 'Retries on errors', s.autoRetries, '2')}
+          ${num('rpmLimit', 'Requests per minute', s.rpmLimit, 'No limit', 1)}
+          ${num('tpmLimit', 'Tokens per minute', s.tpmLimit, 'No limit', 1)}
+          ${num('spendCapTokens', 'Spend cap per chat (tokens)', s.spendCapTokens, 'No cap', 1)}
+          ${num('tokenBudget', 'Card token budget', s.tokenBudget, 'None', 1)}
+        </div>
+        <label class="ls-field">Attachment storage cap (MB)<input class="ls-input" type="number" min="1" data-s="attachmentCapMB" value="${s.attachmentCapBytes ? Math.round(s.attachmentCapBytes / 1048576) : ''}" placeholder="No cap"></label>
+        <p class="ls-sub">Images you attach are stored with the chat. ${S.storageUsed === null ? `<button class="ls-btn small ghost" data-act="storage-check">Check usage</button>` : `Using ${fmtBytes(S.storageUsed)}.`}</p>`),
+      sec('formats', 'Card formats', `
+        <p class="ls-sub">Turn on the formats you want to choose from. Doodle only uses enabled ones. Built-in formats are placeholders until we tune them to how you write.</p>
+        <div class="ls-list">${S.formats.map(f => `<div class="ls-litem"><label class="ls-check ls-lmain"><input type="checkbox" data-act="format-toggle" data-id="${esc(f.id)}" ${f.enabled ? 'checked' : ''}> <span><b>${esc(f.name)}</b><br><span class="ls-sub">${esc(f.style)} · ${f.sections.length} sections${f.builtin ? ' · built in' : ''}</span></span></label>
+          <button class="ls-btn small ghost" data-act="format-open" data-id="${esc(f.id)}">${f.builtin ? 'View' : 'Edit'}</button>
+          <button class="ls-btn small ghost" data-act="format-dup" data-id="${esc(f.id)}" title="Make an editable copy">${I.copy}</button>
+          ${f.builtin ? '' : armBtn('fdel:' + f.id, I.trash, 'format-delete', `data-id="${esc(f.id)}"`, 'ls-btn small ghost')}</div>`).join('')}</div>
+        <button class="ls-add" data-act="format-new">${I.plus} New format</button>`),
+      sec('debug', 'Debugging', `
+        ${check('debugLogging', 'Log Doodle\'s requests to the Lumiverse log', s.debugLogging)}
+        <div class="ls-row"><button class="ls-btn small" data-act="prompt-preview">${I.eye} See what Doodle sees</button></div>
+        <p class="ls-sub">LumiSheet ${esc(S.version)}</p>`),
+    ].join('')
+  }
+
+  function formatOverlay(o: Extract<Overlay, { kind: 'format' }>) {
+    const f = o.draft
+    const ro = f.builtin ? 'disabled' : ''
+    return `${f.builtin ? '<div class="ls-callout">Built-in formats can\'t be edited. Use the copy button in settings to make your own version.</div>' : ''}
+      <label class="ls-field">Name<input class="ls-input" data-f="name" value="${esc(f.name)}" ${ro}></label>
+      <div class="ls-grid">
+        <label class="ls-field">Style<select class="ls-input" data-f="style" ${ro}>${[['xml', 'XML-style tags'], ['markdown', 'Markdown headers'], ['plain', 'Plain prose'], ['brackets', 'Bracketed lines']].map(([v, l]) => `<option value="${v}"${f.style === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="ls-check"><input type="checkbox" data-f="wrapInName" ${f.wrapInName ? 'checked' : ''} ${ro}> Wrap everything in the character's name</label>
+      </div>
+      <label class="ls-field">Note for Doodle<textarea class="ls-input" data-f="doodleNote" rows="3" ${ro}>${esc(f.doodleNote)}</textarea></label>
+      <h3 style="font-size:13px;margin:16px 0 6px">Default sections</h3>
+      <p class="ls-sub">New projects in this format start with these. The hint shows in empty sections.</p>
+      ${f.sections.map((s, i) => `<div class="ls-row" style="margin:6px 0;flex-wrap:nowrap">
+        <input class="ls-input" style="flex:1" data-fsec="${i}" data-fk="title" value="${esc(s.title)}" placeholder="Title" ${ro}>
+        <input class="ls-input" style="flex:2" data-fsec="${i}" data-fk="hint" value="${esc(s.hint)}" placeholder="Hint" ${ro}>
+        ${f.builtin ? '' : `<button class="ls-btn small ghost" data-act="fsec-remove" data-i="${i}">${I.x}</button>`}</div>`).join('')}
+      ${f.builtin ? '' : `<button class="ls-add" data-act="fsec-add">${I.plus} Add section</button>`}`
+  }
+
+  function instructionsOverlay() {
+    const p = S.project
+    return `${p ? `<label class="ls-field">For this project <span class="ls-sub">(${esc(p.name)})</span><textarea class="ls-input" data-role="instr-project" rows="7" placeholder="e.g. This is a slow-burn romance card. Keep her guarded for the first few scenes.">${esc(p.instructions)}</textarea></label>` : ''}
+      <label class="ls-field" style="margin-top:12px">For every project<textarea class="ls-input" data-role="instr-standing" rows="7" placeholder="e.g. Write in third person present. British spelling.">${esc(S.settings?.standingInstructions ?? '')}</textarea></label>
+      <p class="ls-sub">Doodle reads both before every reply. Her persona and how she edits live in Settings → Doodle.</p>`
+  }
+
+  function exportOverlay() {
+    const p = S.project!
+    return `<div class="ls-list">
+      <button class="ls-litem" data-act="export" data-kind="card_json">${I.download}<span class="ls-lmain"><span class="ls-lname">Character card (.json)</span><span class="ls-sub">Card V2 with the lorebook embedded. Imports into Lumiverse, SillyTavern and most frontends.</span></span></button>
+      <button class="ls-litem" data-act="export" data-kind="card_png" ${p.avatar ? '' : 'disabled'}>${I.image}<span class="ls-lmain"><span class="ls-lname">Character card (.png)</span><span class="ls-sub">${p.avatar ? 'Your avatar with the card data inside.' : 'Needs a PNG avatar. Add one on the Sheet.'}</span></span></button>
+      <button class="ls-litem" data-act="export" data-kind="lore_json" ${p.lore.entries.length ? '' : 'disabled'}>${I.book}<span class="ls-lmain"><span class="ls-lname">Lorebook (.json)</span><span class="ls-sub">World Info format, on its own.</span></span></button>
+      <button class="ls-litem" data-act="export" data-kind="md">${I.sheet}<span class="ls-lmain"><span class="ls-lname">Readable text (.md)</span><span class="ls-sub">Everything as one document, for sharing or backup.</span></span></button>
+    </div>`
+  }
+
+  // ---------- actions ----------
+  function openProject(id: string) {
+    flushEdits()
+    S.menu = null
+    S.overlay = null
+    S.session = null
+    S.approvals = []
+    send({ type: 'project_open', id })
+  }
+
+  function setTab(t: Tab) {
+    S.tab = t
+    S.menu = null
+    render()
+  }
+
+  function toDoodle(draft: string) {
+    S.composer.text = draft
+    if (!wide()) S.tab = 'doodle'
+    S.menu = null
+    render()
+    const ta = root.querySelector('[data-role="composer"]') as HTMLTextAreaElement | null
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length) }
+  }
+
+  function doSend() {
+    const p = S.project
+    if (!p || S.running) return
+    const text = S.composer.text.trim()
+    if (!text && !S.composer.files.length) return
+    flushEdits()
+    send({ type: 'doodle_send', projectId: p.id, sessionId: S.session?.id ?? null, text, attachments: S.composer.files.map(f => ({ name: f.name, mime: f.mime, data: f.data })) })
+    S.composer = { text: '', files: [] }
+    S.running = true
+    render()
+  }
+
+  function op(o: Record<string, unknown>) {
+    if (!S.project) return
+    flushEdits()
+    send({ type: 'op', projectId: S.project.id, op: o })
+  }
+
+  function collectSettings(): Record<string, unknown> | null {
+    const s: Record<string, any> = { ...S.settings }
+    root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-s]').forEach(el => {
+      const key = el.dataset.s!
+      if (el instanceof HTMLInputElement && el.type === 'checkbox') s[key] = el.checked
+      else if (el instanceof HTMLInputElement && el.type === 'number') s[key] = el.value === '' ? null : Number(el.value)
+      else s[key] = el.value
+    })
+    s.samplers = { ...S.settings!.samplers }
+    root.querySelectorAll<HTMLInputElement>('[data-sampler]').forEach(el => { s.samplers[el.dataset.sampler!] = el.value === '' ? null : Number(el.value) })
+    if (s.systemPromptOverride === S.defaults!.body) s.systemPromptOverride = null
+    s.attachmentCapBytes = typeof s.attachmentCapMB === 'number' && s.attachmentCapMB > 0 ? Math.round(s.attachmentCapMB * 1048576) : null
+    delete s.attachmentCapMB
+    const hooksText = String(s.hooks ?? '').trim()
+    if (!hooksText) s.hooks = []
+    else {
+      try {
+        const parsed = JSON.parse(hooksText)
+        if (!Array.isArray(parsed)) throw new Error('Tool rules must be a JSON list.')
+        for (const r of parsed) if (!r || typeof r.tool !== 'string' || (r.effect !== 'deny' && r.effect !== 'approve')) throw new Error('Each tool rule needs "tool" and "effect" ("deny" or "approve").')
+        s.hooks = parsed
+      } catch (e: any) { toast(e?.message || 'Tool rules are not valid JSON.', true); return null }
+    }
+    return s
+  }
+
+  function collectFormat(): Format | null {
+    const o = S.overlay
+    if (!o || o.kind !== 'format') return null
+    const f = { ...o.draft, sections: o.draft.sections.map(x => ({ ...x })) }
+    root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-f]').forEach(el => {
+      const k = el.dataset.f!
+      ;(f as any)[k] = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el.value
+    })
+    root.querySelectorAll<HTMLInputElement>('[data-fsec]').forEach(el => {
+      const i = Number(el.dataset.fsec)
+      if (f.sections[i]) (f.sections[i] as any)[el.dataset.fk!] = el.value
+    })
+    return f
+  }
+
+  function selectionQuote(target: string): string {
+    const ta = root.querySelector(`textarea[data-target="${CSS.escape(target)}"]`) as HTMLTextAreaElement | null
+    if (ta && ta.selectionStart !== ta.selectionEnd) return ta.value.slice(ta.selectionStart, ta.selectionEnd)
+    const sel = window.getSelection()
+    const src = root.querySelector(`[data-quote-src="${CSS.escape(target)}"]`)
+    if (sel && src && sel.toString().trim() && src.contains(sel.anchorNode)) return sel.toString()
+    return ''
+  }
+
+  async function loadPicker() {
+    const o = S.overlay
+    if (!o || o.kind !== 'picker') return
+    const q = o.search
+    const res = await request('list_characters', { search: q })
+    if (S.overlay !== o || o.search !== q) return
+    o.results = res.data
+    o.total = res.total
+    render()
+  }
+
+  async function loadChats() {
+    const o = S.overlay
+    if (!o || o.kind !== 'pin') return
+    const res = await request('list_chats', o.onlyCard && S.project?.characterId ? { characterId: S.project.characterId } : {})
+    if (S.overlay !== o) return
+    o.results = res.data
+    render()
+  }
+
+  let pickerTimer: ReturnType<typeof setTimeout> | undefined
+  let armTimer: ReturnType<typeof setTimeout> | undefined
+
+  root.addEventListener('click', async e => {
+    const t = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null
+    if (!t || !root.contains(t)) {
+      if (S.menu && !(e.target as HTMLElement).closest('.ls-menu')) { S.menu = null; render() }
+      return
+    }
+    const act = t.dataset.act!
+    const id = t.dataset.id ?? ''
+    const p = S.project
+    if (act !== 'arm' && act !== 'menu' && S.armed && !t.closest('.ls-menu')) S.armed = null
+
+    switch (act) {
+      case 'arm':
+        S.armed = t.dataset.arm ?? null
+        clearTimeout(armTimer)
+        armTimer = setTimeout(() => { S.armed = null; render() }, 3500)
+        render()
+        return
+      case 'menu':
+        S.menu = S.menu === t.dataset.menu ? null : t.dataset.menu ?? null
+        render()
+        return
+      case 'tab': setTab(t.dataset.tab as Tab); return
+      case 'toggle-expand': setExpanded(!S.expanded); return
+      case 'dismiss-error': S.error = ''; render(); return
+      case 'close-overlay': S.overlay = null; render(); return
+      case 'open-projects': S.overlay = { kind: 'projects' }; S.menu = null; render(); return
+      case 'open-project': openProject(id); return
+      case 'new-blank':
+      case 'new-project': {
+        flushEdits()
+        const name = (root.querySelector('[data-role="newproj-name"]') as HTMLInputElement | null)?.value ?? ''
+        const formatId = (root.querySelector('[data-role="newproj-format"]') as HTMLSelectElement | null)?.value ?? S.formats.find(f => f.enabled)?.id
+        S.session = null
+        send({ type: 'project_new', name, formatId })
+        S.overlay = null
+        S.tab = 'sheet'
+        render()
+        return
+      }
+      case 'rename-project': {
+        const cur = S.projects.find(x => x.id === id)
+        const name = window.prompt('Rename project', cur?.name ?? '')
+        if (name !== null && name.trim()) send({ type: 'rename_project', id, name: name.trim() })
+        return
+      }
+      case 'dup-project': send({ type: 'project_duplicate', id }); S.overlay = null; render(); return
+      case 'delete-project':
+        S.armed = null
+        send({ type: 'project_delete', id })
+        if (p?.id === id) { S.project = null; S.history = []; S.session = null }
+        render()
+        return
+      case 'import-card': {
+        const files = await pick(['.png', '.json', '.txt', '.md', 'image/png', 'application/json'], false)
+        const f = files[0]
+        if (!f) return
+        send({ type: 'import_card_file', name: f.name, data: bytesToBase64(f.bytes) })
+        S.overlay = null
+        S.tab = 'sheet'
+        S.session = null
+        render()
+        return
+      }
+      case 'open-settings':
+        S.overlay = { kind: 'settings', section: t.dataset.section ?? 'doodle' }
+        S.menu = null
+        render()
+        return
+      case 'settings-save': {
+        const s = collectSettings()
+        if (!s) return
+        send({ type: 'save_settings', settings: s })
+        return
+      }
+      case 'reset-persona': {
+        const ta = root.querySelector('[data-s="persona"]') as HTMLTextAreaElement
+        ta.value = S.defaults!.persona
+        toast('Reset. Save to keep it.')
+        return
+      }
+      case 'reset-body': {
+        const ta = root.querySelector('[data-s="systemPromptOverride"]') as HTMLTextAreaElement
+        ta.value = S.defaults!.body
+        toast('Reset. Save to keep it.')
+        return
+      }
+      case 'storage-check': send({ type: 'storage_usage' }); return
+      case 'format-toggle': {
+        const formats = S.formats.map(f => f.id === id ? { ...f, enabled: (t as HTMLInputElement).checked } : f)
+        if (!formats.some(f => f.enabled)) { toast('Keep at least one format on.', true); render(); return }
+        send({ type: 'save_formats', formats })
+        return
+      }
+      case 'format-open': {
+        const f = S.formats.find(x => x.id === id)
+        if (f) { S.overlay = { kind: 'format', draft: JSON.parse(JSON.stringify(f)) }; render() }
+        return
+      }
+      case 'format-dup': {
+        const f = S.formats.find(x => x.id === id)
+        if (!f) return
+        S.overlay = { kind: 'format', draft: { ...JSON.parse(JSON.stringify(f)), id: uid('fmt'), name: `${f.name} (mine)`, builtin: false, enabled: true } }
+        render()
+        return
+      }
+      case 'format-new':
+        S.overlay = { kind: 'format', draft: { id: uid('fmt'), name: 'My format', builtin: false, enabled: true, style: 'markdown', wrapInName: false, sections: [{ title: 'Description', hint: '' }], doodleNote: '' } }
+        render()
+        return
+      case 'format-delete':
+        S.armed = null
+        send({ type: 'save_formats', formats: S.formats.filter(f => f.id !== id) })
+        return
+      case 'fsec-add': {
+        const f = collectFormat()
+        if (!f || S.overlay?.kind !== 'format') return
+        f.sections.push({ title: '', hint: '' })
+        S.overlay.draft = f
+        render()
+        return
+      }
+      case 'fsec-remove': {
+        const f = collectFormat()
+        if (!f || S.overlay?.kind !== 'format') return
+        f.sections.splice(Number(t.dataset.i), 1)
+        S.overlay.draft = f
+        render()
+        return
+      }
+      case 'format-save': {
+        const f = collectFormat()
+        if (!f) return
+        f.sections = f.sections.filter(s => s.title.trim())
+        const exists = S.formats.some(x => x.id === f.id)
+        send({ type: 'save_formats', formats: exists ? S.formats.map(x => x.id === f.id ? f : x) : [...S.formats, f] })
+        S.overlay = { kind: 'settings', section: 'formats' }
+        render()
+        return
+      }
+      case 'prompt-preview':
+        if (!p) { toast('Open a project first.', true); return }
+        S.overlay = { kind: 'prompt', text: null }
+        S.menu = null
+        render()
+        send({ type: 'prompt_preview', projectId: p.id, sessionId: S.session?.id ?? null })
+        return
+      case 'open-picker':
+        S.overlay = { kind: 'picker', mode: p ? ((t.dataset.mode as 'edit' | 'new') ?? 'edit') : 'new', search: '', results: null, withLore: true, total: 0 }
+        S.menu = null
+        render()
+        loadPicker()
+        return
+      case 'pick-character': {
+        const o = S.overlay
+        if (!o || o.kind !== 'picker') return
+        if (o.mode === 'edit' && p) op({ kind: 'load_character', characterId: id })
+        else { flushEdits(); S.session = null; send({ type: 'project_new', name: '', characterId: id, withLore: o.withLore }) }
+        S.overlay = null
+        S.tab = 'sheet'
+        render()
+        return
+      }
+      case 'open-instructions': S.overlay = { kind: 'instructions' }; S.menu = null; render(); return
+      case 'instructions-save': {
+        const pi = root.querySelector('[data-role="instr-project"]') as HTMLTextAreaElement | null
+        const si = root.querySelector('[data-role="instr-standing"]') as HTMLTextAreaElement | null
+        if (pi && p && pi.value !== p.instructions) { editText('project:instructions', pi.value); sendEdit('project:instructions') }
+        if (si && S.settings && si.value !== S.settings.standingInstructions) send({ type: 'save_settings', settings: { ...S.settings, standingInstructions: si.value }, quiet: true })
+        S.overlay = null
+        toast('Saved.')
+        render()
+        return
+      }
+    }
+
+    // project-scoped actions
+    if (!p) return
+    switch (act) {
+      case 'pick-avatar': {
+        const files = await pick(['image/png', 'image/jpeg', 'image/webp', 'image/gif'], false)
+        const f = files[0]
+        if (!f) return
+        const mime = guessMime(f.name, f.mimeType)
+        op({ kind: 'set_avatar', dataUrl: `data:${mime};base64,${bytesToBase64(f.bytes)}` })
+        return
+      }
+      case 'remove-avatar': op({ kind: 'set_avatar', dataUrl: null }); return
+      case 'unlink-character': S.armed = null; op({ kind: 'unlink_character' }); return
+      case 'unlink-lorebook': S.armed = null; op({ kind: 'unlink_lorebook' }); return
+      case 'open-books': {
+        const o: Overlay = { kind: 'books', results: null }
+        S.overlay = o
+        render()
+        const res = await request('list_world_books')
+        if (S.overlay === o) { o.results = res.data; render() }
+        return
+      }
+      case 'pick-book': op({ kind: 'load_world_book', worldBookId: id }); S.overlay = null; render(); return
+      case 'desc-mode': op({ kind: 'description_mode', mode: t.dataset.mode }); return
+      case 'split-raw': op({ kind: 'split_raw' }); return
+      case 'sec-add': op({ kind: 'add_section', title: 'New section' }); return
+      case 'sec-up': op({ kind: 'move_section', id, to: p.sections.findIndex(s => s.id === id) - 1 }); return
+      case 'sec-down': op({ kind: 'move_section', id, to: p.sections.findIndex(s => s.id === id) + 1 }); return
+      case 'sec-remove': S.armed = null; op({ kind: 'remove_section', id }); return
+      case 'greeting-add': op({ kind: 'add_greeting' }); return
+      case 'greeting-remove': S.armed = null; op({ kind: 'remove_greeting', id }); return
+      case 'entry-toggle':
+        if (S.openEntries.has(id)) S.openEntries.delete(id)
+        else S.openEntries.add(id)
+        render()
+        return
+      case 'entry-add': S.menu = null; pendingOpenEntry = true; op({ kind: 'add_entry', template: t.dataset.template, title: '' }); return
+      case 'entry-up': op({ kind: 'move_entry', id, to: p.lore.entries.findIndex(x => x.id === id) - 1 }); return
+      case 'entry-down': op({ kind: 'move_entry', id, to: p.lore.entries.findIndex(x => x.id === id) + 1 }); return
+      case 'entry-remove': S.armed = null; op({ kind: 'remove_entry', id }); return
+      case 'proposal-keep': send({ type: 'proposal_keep', projectId: p.id, id }); return
+      case 'proposal-keep-all': send({ type: 'proposal_keep_all', projectId: p.id, scope: t.dataset.scope ?? 'all' }); return
+      case 'proposal-decline': send({ type: 'proposal_decline', projectId: p.id, id }); return
+      case 'proposal-edit': {
+        const pr = p.proposals.find(x => x.id === id)
+        if (pr) { S.editingProposal.set(id, pr.after); render() }
+        return
+      }
+      case 'proposal-edit-cancel': S.editingProposal.delete(id); render(); return
+      case 'proposal-keep-edited': {
+        const v = S.editingProposal.get(id)
+        S.editingProposal.delete(id)
+        send({ type: 'proposal_keep', projectId: p.id, id, edited: v ?? null })
+        return
+      }
+      case 'jump-proposal': {
+        const pr = p.proposals.find(x => !x.target.startsWith('lore:'))
+        const el = pr && root.querySelector(`[data-block="${CSS.escape(pr.target)}"]`)
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        return
+      }
+      case 'jump': root.querySelector('#' + CSS.escape(id))?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return
+      case 'chip': toDoodle(t.dataset.draft ?? ''); return
+      case 'ask-doodle': toDoodle(`About ${targetLabel(p, t.dataset.for!)}: `); return
+      case 'comment': {
+        const target = t.dataset.for!
+        S.commentDraft = { target, quote: selectionQuote(target) }
+        render()
+        ;(root.querySelector('[data-role="comment-draft"]') as HTMLInputElement | null)?.focus()
+        return
+      }
+      case 'comment-cancel': S.commentDraft = null; render(); return
+      case 'comment-save': {
+        const input = root.querySelector('[data-role="comment-draft"]') as HTMLInputElement | null
+        if (!input?.value.trim() || !S.commentDraft) return
+        send({ type: 'comment_add', projectId: p.id, target: S.commentDraft.target, quote: S.commentDraft.quote, text: input.value.trim() })
+        S.commentDraft = null
+        return
+      }
+      case 'comment-resolve': send({ type: 'comment_resolve', projectId: p.id, id, resolved: t.dataset.resolved === 'true' }); return
+      case 'comment-delete': S.armed = null; send({ type: 'comment_delete', projectId: p.id, id }); return
+      case 'copy-all': {
+        const c = compileCard(p, fmtOf(p))
+        await copy(COMPILED_LABELS.filter(([k]) => compiledValue(c, k).trim()).map(([k, l]) => `## ${l}\n\n${compiledValue(c, k)}`).join('\n\n'))
+        return
+      }
+      case 'copy-field': await copy(compiledValue(compileCard(p, fmtOf(p)), t.dataset.key as any)); return
+      case 'open-export': S.overlay = { kind: 'export' }; render(); return
+      case 'export': send({ type: 'export', projectId: p.id, kind: t.dataset.kind }); return
+      case 'open-apply':
+        flushEdits()
+        S.overlay = { kind: 'apply', preview: null, busy: false, fields: new Set(), lore: true, avatar: true, deleteRemote: new Set(), note: '' }
+        render()
+        setTimeout(() => send({ type: 'apply_preview', projectId: p.id }), 80)
+        return
+      case 'apply-commit': {
+        const o = S.overlay
+        if (!o || o.kind !== 'apply' || !o.preview) return
+        o.busy = true
+        render()
+        send({ type: 'apply_commit', projectId: p.id, fields: [...o.fields], lore: o.lore, avatar: o.avatar, deleteRemote: [...o.deleteRemote] })
+        return
+      }
+      case 'hfilter': S.hFilter = t.dataset.f as any; render(); return
+      case 'change-toggle':
+        if ((e.target as HTMLElement).closest('[data-act="revert"]')) return
+        if (S.openChanges.has(id)) S.openChanges.delete(id)
+        else S.openChanges.add(id)
+        render()
+        return
+      case 'revert': send({ type: 'revert', projectId: p.id, changeId: id }); return
+
+      // doodle
+      case 'send': doSend(); return
+      case 'stop': if (S.session) send({ type: 'doodle_stop', sessionId: S.session.id }); return
+      case 'attach': {
+        const files = await pick(['image/*', '.txt', '.md', '.json', '.png', '.csv', '.html'], true)
+        for (const f of files) {
+          const mime = guessMime(f.name, f.mimeType)
+          const data = bytesToBase64(f.bytes)
+          S.composer.files.push({ name: f.name, mime, data, preview: mime.startsWith('image/') ? `data:${mime};base64,${data}` : undefined })
         }
-        if (view === 'hosts') hostsStatus(msg.message || 'Something went wrong.')
-        else setStatus(msg.message || 'Something went wrong.', 'error')
-        setProgress('')
-        busy = ''
-        renderBusy()
-        break
+        render()
+        return
+      }
+      case 'unattach': S.composer.files.splice(Number(t.dataset.i), 1); render(); return
+      case 'session-new': S.menu = null; send({ type: 'session_new', projectId: p.id }); return
+      case 'session-rename': {
+        S.menu = null
+        const s = S.session
+        if (!s) return
+        const title = window.prompt('Rename this chat', s.title)
+        if (title !== null) send({ type: 'session_rename', id: s.id, title })
+        render()
+        return
+      }
+      case 'session-link': S.menu = null; if (S.session) send({ type: 'session_link', id: S.session.id, projectId: p.id, linked: t.dataset.linked === 'true' }); return
+      case 'session-default': S.menu = null; if (S.session) send({ type: 'session_default', projectId: p.id, id: S.session.id }); return
+      case 'session-delete':
+        if (S.armed !== 'sdel') { S.armed = 'sdel'; clearTimeout(armTimer); armTimer = setTimeout(() => { S.armed = null; render() }, 3500); render(); return }
+        S.armed = null
+        S.menu = null
+        if (S.session) send({ type: 'session_delete', id: S.session.id })
+        S.session = null
+        render()
+        return
+      case 'compact-now': S.menu = null; if (S.session) send({ type: 'compact_now', id: S.session.id }); render(); return
+      case 'clear-summary': S.menu = null; if (S.session) send({ type: 'session_clear_summary', id: S.session.id }); return
+      case 'unpin': if (S.session) send({ type: 'session_pin_chat', id: S.session.id, chatId: null }); return
+      case 'open-pin': {
+        S.menu = null
+        if (!S.session) { toast('Send Doodle a message first, then pin a chat to that conversation.', true); render(); return }
+        S.overlay = { kind: 'pin', results: null, chat: null, length: null, from: 0, to: 0, onlyCard: !!p.characterId }
+        render()
+        loadChats()
+        return
+      }
+      case 'pin-pick': {
+        const o = S.overlay
+        if (!o || o.kind !== 'pin') return
+        o.chat = o.results?.find((c: any) => c.id === id) ?? null
+        o.length = null
+        render()
+        const res = await request('chat_length', { chatId: id })
+        if (S.overlay !== o) return
+        o.length = res.length
+        const lim = S.settings?.chatReadLimit ?? 60
+        o.to = Math.max(0, res.length - 1)
+        o.from = Math.max(0, res.length - lim)
+        render()
+        return
+      }
+      case 'pin-back': { const o = S.overlay; if (o?.kind === 'pin') { o.chat = null; render() } return }
+      case 'pin-save': {
+        const o = S.overlay
+        if (!o || o.kind !== 'pin' || !o.chat || !S.session) return
+        const from = Number((root.querySelector('[data-role="pin-from"]') as HTMLInputElement).value) || 0
+        const to = Number((root.querySelector('[data-role="pin-to"]') as HTMLInputElement).value) || 0
+        send({ type: 'session_pin_chat', id: S.session.id, chatId: o.chat.id, chatName: o.chat.name, characterName: o.chat.characterName, from: Math.min(from, to), to: Math.max(from, to) })
+        S.overlay = null
+        render()
+        return
+      }
+      case 'approve':
+        send({ type: 'doodle_approve', id, approved: t.dataset.ok === 'true' })
+        S.approvals = S.approvals.filter(a => a.id !== id)
+        render()
+        return
+      case 'ask-pick': {
+        const qi = Number(t.dataset.q)
+        const ask = S.session?.messages.find(m => m.ask?.id === id)?.ask
+        if (!ask) return
+        const picks = S.askPicks.get(id) ?? ask.questions.map(() => new Set<string>())
+        const o = t.dataset.o!
+        const set = picks[qi]
+        if (t.dataset.multi === 'true') { if (set.has(o)) set.delete(o); else set.add(o) }
+        else { const had = set.has(o); set.clear(); if (!had) set.add(o) }
+        S.askPicks.set(id, picks)
+        renderThreadOnly()
+        return
+      }
+      case 'ask-send':
+      case 'ask-skip': {
+        const ask = S.session?.messages.find(m => m.ask?.id === id)?.ask
+        if (!ask) return
+        const picks = S.askPicks.get(id) ?? ask.questions.map(() => new Set<string>())
+        const answers = act === 'ask-skip' ? ask.questions.map(() => []) : ask.questions.map((_, qi) => {
+          const other = (root.querySelector(`[data-role="ask-other"][data-id="${id}"][data-q="${qi}"]`) as HTMLInputElement | null)?.value.trim()
+          return [...picks[qi], ...(other ? [other] : [])]
+        })
+        ask.answers = answers
+        send({ type: 'doodle_answer', id, answers })
+        renderThreadOnly()
+        return
+      }
+      case 'msg-delete': if (S.session) send({ type: 'message_delete', sessionId: S.session.id, messageId: id }); return
     }
   })
 
-  setView('wrap')
-  renderAll()
-  ctx.sendToBackend({ type: 'init' })
+  let pendingOpenEntry = false
+
+  function liveCounts(target: string, value: string) {
+    const p = S.project
+    if (!p) return
+    const t = root.querySelector(`[data-tok-for="${CSS.escape(target)}"]`)
+    if (t) { const n = estTokens(value); t.textContent = n ? `~${fmtTok(n)}` : '' }
+    const total = root.querySelector('[data-role="total-tok"]')
+    if (total) {
+      const c = compileCard(p, fmtOf(p))
+      const n = COMPILED_LABELS.reduce((k, [key]) => k + estTokens(compiledValue(c, key)), 0)
+      const budget = S.settings?.tokenBudget
+      total.textContent = `~${fmtTok(n)} tokens${budget ? ` / ${fmtTok(budget)}` : ''}`
+    }
+    if (target === 'card:name') {
+      const nameEl = root.querySelector('.ls-projname')
+      if (nameEl) nameEl.textContent = p.name
+    }
+  }
+
+  root.addEventListener('input', e => {
+    const el = e.target as HTMLInputElement | HTMLTextAreaElement
+    const target = el.dataset.target
+    if (target) {
+      editText(target, el.value)
+      if (el instanceof HTMLTextAreaElement) autosize(el)
+      liveCounts(target, el.value)
+      return
+    }
+    const role = el.dataset.role
+    if (role === 'composer') { S.composer.text = el.value; autosize(el as HTMLTextAreaElement); return }
+    if (role === 'proposal-edit') { S.editingProposal.set(el.dataset.id!, el.value); autosize(el as HTMLTextAreaElement); return }
+    if (role === 'hsearch') {
+      S.hSearch = el.value
+      clearTimeout(pickerTimer)
+      pickerTimer = setTimeout(render, 250)
+      return
+    }
+    if (role === 'picker-search') {
+      const o = S.overlay
+      if (o?.kind !== 'picker') return
+      o.search = el.value
+      clearTimeout(pickerTimer)
+      pickerTimer = setTimeout(() => { o.results = null; render(); loadPicker() }, 300)
+    }
+  })
+
+  root.addEventListener('change', e => {
+    const el = e.target as HTMLInputElement | HTMLSelectElement
+    const kind = el.dataset.change
+    if (!kind) return
+    const p = S.project
+    const o = S.overlay
+    switch (kind) {
+      case 'format': {
+        const f = S.formats.find(x => x.id === el.value)
+        if (f) op({ kind: 'set_format', formatId: f.id, addMissing: !!p && p.sections.every(s => !s.body.trim()) })
+        return
+      }
+      case 'show-resolved': S.showResolved = (el as HTMLInputElement).checked; render(); return
+      case 'lore-link': op({ kind: 'lore_opt', key: 'linkToCharacter', value: (el as HTMLInputElement).checked }); return
+      case 'entry-opt': {
+        const v = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : Number(el.value)
+        op({ kind: 'entry_opt', id: el.dataset.id, key: el.dataset.key, value: v })
+        return
+      }
+      case 'session': {
+        flushEdits()
+        if (!el.value) { S.session = null; render(); return }
+        send({ type: 'session_open', id: el.value })
+        return
+      }
+      case 'picker-lore': if (o?.kind === 'picker') o.withLore = (el as HTMLInputElement).checked; return
+      case 'pin-only': if (o?.kind === 'pin') { o.onlyCard = (el as HTMLInputElement).checked; o.results = null; render(); loadChats() } return
+      case 'apply-field': if (o?.kind === 'apply') { const k = el.dataset.key!; (el as HTMLInputElement).checked ? o.fields.add(k) : o.fields.delete(k) } return
+      case 'apply-lore': if (o?.kind === 'apply') o.lore = (el as HTMLInputElement).checked; return
+      case 'apply-avatar': if (o?.kind === 'apply') o.avatar = (el as HTMLInputElement).checked; return
+      case 'apply-delremote': if (o?.kind === 'apply') { const k = el.dataset.id!; (el as HTMLInputElement).checked ? o.deleteRemote.add(k) : o.deleteRemote.delete(k) } return
+    }
+  })
+
+  root.addEventListener('keydown', e => {
+    const el = e.target as HTMLElement
+    if (e.key === 'Escape') {
+      if (S.menu) { S.menu = null; render(); return }
+      if (S.overlay) { S.overlay = null; render(); return }
+      if (S.expanded) { setExpanded(false); return }
+    }
+    if (el.dataset?.role === 'composer' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); return }
+    if (el.dataset?.role === 'comment-draft' && e.key === 'Enter') { e.preventDefault(); (root.querySelector('[data-act="comment-save"]') as HTMLElement)?.click(); return }
+    if (el.dataset?.role === 'comment-reply' && e.key === 'Enter') {
+      e.preventDefault()
+      const v = (el as HTMLInputElement).value.trim()
+      if (v && S.project) send({ type: 'comment_reply', projectId: S.project.id, id: el.dataset.id, text: v })
+      return
+    }
+    if (el.dataset?.role === 'picker-search' && e.key === 'Enter') e.preventDefault()
+  })
+
+  root.addEventListener('focusout', e => {
+    const el = e.target as HTMLElement
+    const target = el.dataset?.target
+    if (target && pend.has(target)) sendEdit(target)
+  })
+
+  // ---------- fullscreen ----------
+  let homeParent: Node | null = null
+  function setExpanded(next: boolean) {
+    if (S.expanded === next) return
+    S.expanded = next
+    if (next) { homeParent = root.parentNode; document.body.appendChild(root) }
+    else if (homeParent) { homeParent.appendChild(root); homeParent = null }
+    render()
+  }
+  const onDocKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !S.expanded || root.contains(e.target as Node)) return
+    if (S.overlay) { S.overlay = null; render(); return }
+    setExpanded(false)
+  }
+  document.addEventListener('keydown', onDocKey)
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined
+  const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (S.expanded) render() }, 150) }
+  window.addEventListener('resize', onResize)
+
+  // ---------- messages from the backend ----------
+  const unsub = ctx.onBackendMessage((msg: any) => {
+    if (msg?.requestId && waiting.has(msg.requestId)) {
+      const cb = waiting.get(msg.requestId)!
+      waiting.delete(msg.requestId)
+      cb(msg)
+      return
+    }
+    switch (msg?.type) {
+      case 'init': {
+        S.ready = true
+        S.version = msg.version
+        S.settings = msg.settings
+        S.defaults = msg.defaults
+        S.formats = msg.formats
+        S.projects = msg.projects
+        S.sessions = msg.sessions
+        S.connections = msg.connections
+        S.missing = msg.missing ?? []
+        const last = msg.ui?.lastProjectId
+        if (last && S.projects.some(p => p.id === last)) send({ type: 'project_open', id: last })
+        else if (S.projects[0]) send({ type: 'project_open', id: S.projects[0].id })
+        render()
+        return
+      }
+      case 'lists':
+        S.projects = msg.projects
+        S.sessions = msg.sessions
+        render()
+        return
+      case 'project': {
+        const incoming: Project = msg.project
+        const switched = S.project?.id !== incoming.id
+        if (!switched) for (const [target, e] of pend) if (e.projectId === incoming.id) writeTarget(incoming, target, e.value)
+        for (const id of [...S.editingProposal.keys()]) if (!incoming.proposals.some(x => x.id === id)) S.editingProposal.delete(id)
+        if (pendingOpenEntry && S.project && incoming.lore.entries.length > S.project.lore.entries.length) {
+          const added = incoming.lore.entries.find(e => !S.project!.lore.entries.some(x => x.id === e.id))
+          if (added) S.openEntries.add(added.id)
+          pendingOpenEntry = false
+        }
+        S.project = incoming
+        if (msg.history) S.history = msg.history
+        if (switched) {
+          S.openChanges.clear()
+          S.commentDraft = null
+          send({ type: 'save_ui', lastProjectId: incoming.id, lastSessionId: null })
+          const sid = incoming.defaultSessionId
+          if (sid && (!S.session || !incoming.sessionIds.includes(S.session.id))) send({ type: 'session_open', id: sid })
+          else if (!sid) S.session = null
+        }
+        render()
+        return
+      }
+      case 'history':
+        if (S.project?.id === msg.projectId) {
+          S.history = msg.history
+          if (S.tab === 'history') render()
+        }
+        return
+      case 'session':
+        S.session = msg.session
+        S.running = !!msg.running
+        render()
+        return
+      case 'doodle_progress': {
+        if (!S.session || S.session.id !== msg.sessionId) return
+        const m: DoodleMessage = msg.message
+        const i = S.session.messages.findIndex(x => x.id === m.id)
+        if (i >= 0) S.session.messages[i] = m
+        else S.session.messages.push(m)
+        S.running = true
+        renderThreadOnly()
+        return
+      }
+      case 'doodle_done':
+        if (S.session && S.session.id === msg.session.id) {
+          S.session = msg.session
+          S.running = false
+          S.approvals = S.approvals.filter(a => a.sessionId !== msg.session.id)
+          render()
+        }
+        return
+      case 'doodle_approval':
+        S.approvals.push({ id: msg.id, sessionId: msg.sessionId, tool: msg.tool, summary: msg.summary })
+        render()
+        return
+      case 'doodle_approval_closed':
+        S.approvals = S.approvals.filter(a => a.id !== msg.id)
+        render()
+        return
+      case 'open_apply':
+        if (S.project?.id !== msg.projectId) return
+        S.overlay = { kind: 'apply', preview: null, busy: false, fields: new Set(), lore: true, avatar: true, deleteRemote: new Set(), note: msg.note || '' }
+        render()
+        send({ type: 'apply_preview', projectId: msg.projectId })
+        return
+      case 'apply_preview': {
+        const o = S.overlay
+        if (o?.kind !== 'apply') return
+        o.preview = msg.preview
+        o.fields = new Set(msg.preview.fields.filter((f: any) => f.changed && !f.clears).map((f: any) => f.key))
+        o.lore = msg.preview.lore.entries.length > 0
+        o.avatar = msg.preview.avatar
+        render()
+        return
+      }
+      case 'applied':
+        toast(`Applied: ${msg.summary}`)
+        if (S.overlay?.kind === 'apply') S.overlay = null
+        render()
+        return
+      case 'download': download(msg.name, msg.mime, msg.text, msg.base64); return
+      case 'settings': S.settings = msg.settings; render(); return
+      case 'formats': S.formats = msg.formats; render(); return
+      case 'storage_usage': S.storageUsed = msg.attachments; render(); return
+      case 'prompt_preview': if (S.overlay?.kind === 'prompt') { S.overlay.text = msg.text; render() } return
+      case 'toast': toast(msg.text); return
+      case 'error':
+        toast(msg.message, true)
+        if (S.overlay?.kind === 'apply') { S.overlay.busy = false; render() }
+        if (msg.requestType === 'doodle_send') { S.running = false; render() }
+        return
+    }
+  })
+
+  render()
+  send({ type: 'init' })
 
   return () => {
-    player?.close()
-    armed.forEach(t => clearTimeout(t))
-    offPerm()
-    offActivate()
+    flushEdits()
     unsub()
+    window.removeEventListener('resize', onResize)
+    document.removeEventListener('keydown', onDocKey)
     removeStyle()
+    root.remove()
     tab.destroy()
   }
 }
