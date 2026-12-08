@@ -498,6 +498,7 @@ var STYLES = `
 :has(> div > [data-spindle-extension-root].ls-host),:has(> [data-spindle-extension-root].ls-host){padding:0!important}
 .ls-host{height:100%;min-height:0;display:flex;flex-direction:column}
 .ls-host>.ls{flex:1}
+.ls{padding-bottom:var(--ls-kb,0px)!important;box-sizing:border-box;transition:padding-bottom .15s ease}
 .ls *{box-sizing:border-box}
 :where(.ls) button{font:inherit;color:inherit;cursor:pointer}
 :where(.ls) input,:where(.ls) textarea,:where(.ls) select{font:inherit;color:var(--ls-text)}
@@ -1573,7 +1574,8 @@ function setup(ctx) {
     activeCardId: null,
     relSel: null,
     relDraft: { from: "", to: "", label: "", reciprocal: true },
-    outCardId: null
+    outCardId: null,
+    renaming: null
   };
   const send = (m) => ctx.sendToBackend(m);
   let reqN = 0;
@@ -1772,6 +1774,26 @@ function setup(ctx) {
     }
   }
   let lastBadge = null;
+  const vv = window.visualViewport;
+  function fitKeyboard() {
+    if (!vv)
+      return;
+    const r = root.getBoundingClientRect();
+    const visibleBottom = vv.offsetTop + vv.height;
+    const hidden = Math.max(0, Math.round(r.bottom - visibleBottom));
+    const kb = hidden > 60 ? hidden : 0;
+    if (root.style.getPropertyValue("--ls-kb") !== kb + "px")
+      root.style.setProperty("--ls-kb", kb + "px");
+    if (kb) {
+      const el = document.activeElement;
+      if (el && root.contains(el) && el.closest(".ls-composer"))
+        requestAnimationFrame(() => el.scrollIntoView({ block: "nearest" }));
+    }
+  }
+  vv?.addEventListener("resize", fitKeyboard);
+  vv?.addEventListener("scroll", fitKeyboard);
+  root.addEventListener("focusin", () => setTimeout(fitKeyboard, 300));
+  root.addEventListener("focusout", () => setTimeout(fitKeyboard, 300));
   let pendingFocus = null;
   function renderThreadOnly() {
     const lists = root.querySelectorAll(".ls-thread-list");
@@ -1930,6 +1952,7 @@ function setup(ctx) {
     const add = act === "card-pick" ? `<span style="position:relative;flex:none"><button class="ls-cpill add" data-act="menu" data-menu="add-card" title="Add a card to this project">${I.plus}<span class="ls-cpill-name">Card</span></button>
       ${S.menu === "add-card" ? `<div class="ls-menu right">
         <button data-act="card-add">${I.plus} Blank card</button>
+        ${S.formats.some((f) => f.id === "side" && f.enabled) ? `<button data-act="card-add" data-format="side">${I.user} Side character</button>` : ""}
         <button data-act="open-picker" data-mode="add">${I.user} From your library</button>
         <button data-act="import-card" data-into="1">${I.upload} From a card file</button>
         <button data-act="card-duplicate" data-id="${active.id}">${I.copy} Copy of ${esc(cardDisplayName(active))}</button>
@@ -2497,7 +2520,8 @@ ${x.body}`).join(`
       <div class="ls-ddhead">
         <div class="ls-ddrow">
           <span class="ls-ddmark sm" title="Doodle">${I.doodle}</span>
-          <select class="ls-select ls-grow" data-change="session" title="Doodle chats">${sessionOptions()}</select>
+          ${S.renaming?.kind === "session" && S.renaming.id === S.session?.id ? `<input class="ls-input ls-grow" style="min-width:0" data-fkey="rename" data-role="rename" value="${esc(S.session?.title ?? "")}" aria-label="Chat name">
+               <button class="ls-icon" data-act="rename-save" title="Save">${I.check}</button><button class="ls-icon" data-act="rename-cancel" title="Cancel">${I.x}</button>` : `<select class="ls-select ls-grow" data-change="session" title="Doodle chats">${sessionOptions()}</select>`}
           <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
           <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
           ${S.menu === "session" ? `<div class="ls-menu" style="right:0;top:34px">
@@ -2658,7 +2682,11 @@ ${x.body}`).join(`
         <button class="ls-btn" data-act="open-picker" data-mode="new">${I.user} From a library card</button>
         <button class="ls-btn" data-act="import-card">${I.upload} Import a card file</button>
       </div>
-      <div class="ls-list">${S.projects.length ? S.projects.map((p) => `<div class="ls-litem${p.id === cur ? " on" : ""}">
+      <div class="ls-list">${S.projects.length ? S.projects.map((p) => S.renaming?.kind === "project" && S.renaming.id === p.id ? `<div class="ls-litem on">
+        <input class="ls-input" style="flex:1;min-width:0" data-fkey="rename" data-role="rename" value="${esc(p.name)}" aria-label="Project name">
+        <button class="ls-btn small primary" data-act="rename-save">${I.check} Save</button>
+        <button class="ls-btn small ghost" data-act="rename-cancel">Cancel</button>
+      </div>` : `<div class="ls-litem${p.id === cur ? " on" : ""}">
         <button class="ls-btn ghost ls-lmain" style="justify-content:flex-start;text-align:left;padding:0" data-act="open-project" data-id="${p.id}">
           <span style="display:flex;flex-direction:column;min-width:0"><span class="ls-lname">${esc(p.name)}</span>
           <span class="ls-sub">${esc(p.cardNames.length > 1 ? `${p.cardNames.length} cards: ${p.cardNames.join(", ")}` : p.editingCount ? `Editing ${p.cardNames[0] ?? ""}` : "New card")} · ${p.entryCount} lore${p.linkCount ? ` · ${p.linkCount} links` : ""} · ${timeAgo(p.updatedAt)}</span></span></button>
@@ -2879,6 +2907,26 @@ ${x.body}`).join(`
     S.running = true;
     render();
   }
+  function startRename(kind, id) {
+    S.renaming = { kind, id };
+    render();
+    const el = root.querySelector('[data-role="rename"]');
+    el?.focus();
+    el?.select();
+  }
+  function saveRename() {
+    const r = S.renaming;
+    const el = root.querySelector('[data-role="rename"]');
+    S.renaming = null;
+    const v = el?.value.trim() ?? "";
+    if (r && v) {
+      if (r.kind === "project")
+        send({ type: "rename_project", id: r.id, name: v });
+      else
+        send({ type: "session_rename", id: r.id, title: v });
+    }
+    render();
+  }
   function op(o) {
     if (!S.project)
       return;
@@ -3040,13 +3088,16 @@ ${x.body}`).join(`
         render();
         return;
       }
-      case "rename-project": {
-        const cur = S.projects.find((x) => x.id === id);
-        const name = window.prompt("Rename project", cur?.name ?? "");
-        if (name !== null && name.trim())
-          send({ type: "rename_project", id, name: name.trim() });
+      case "rename-project":
+        startRename("project", id);
         return;
-      }
+      case "rename-cancel":
+        S.renaming = null;
+        render();
+        return;
+      case "rename-save":
+        saveRename();
+        return;
       case "dup-project":
         send({ type: "project_duplicate", id });
         S.overlay = null;
@@ -3255,7 +3306,7 @@ ${x.body}`).join(`
         return;
       case "card-add":
         S.menu = null;
-        op({ kind: "add_card", name: "" });
+        op({ kind: "add_card", name: "", formatId: t.dataset.format ?? null });
         return;
       case "card-duplicate":
         S.menu = null;
@@ -3562,13 +3613,8 @@ ${compiledValue(c, k)}`).join(`
         return;
       case "session-rename": {
         S.menu = null;
-        const s = S.session;
-        if (!s)
-          return;
-        const title = window.prompt("Rename this chat", s.title);
-        if (title !== null)
-          send({ type: "session_rename", id: s.id, title });
-        render();
+        if (S.session)
+          startRename("session", S.session.id);
         return;
       }
       case "session-link":
@@ -3908,6 +3954,12 @@ ${compiledValue(c, k)}`).join(`
   });
   root.addEventListener("keydown", (e) => {
     const el = e.target;
+    if (el.dataset?.role === "rename" && e.key === "Escape") {
+      e.preventDefault();
+      S.renaming = null;
+      render();
+      return;
+    }
     if (e.key === "Escape") {
       if (S.menu) {
         S.menu = null;
@@ -3943,6 +3995,18 @@ ${compiledValue(c, k)}`).join(`
     }
     if (el.dataset?.role === "picker-search" && e.key === "Enter")
       e.preventDefault();
+    if (el.dataset?.role === "rename" && e.key === "Enter") {
+      e.preventDefault();
+      saveRename();
+      return;
+    }
+    if (el.dataset?.role === "rename" && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      S.renaming = null;
+      render();
+      return;
+    }
   });
   root.addEventListener("focusout", (e) => {
     const el = e.target;
@@ -4174,6 +4238,8 @@ ${compiledValue(c, k)}`).join(`
     flushEdits();
     unsub();
     window.removeEventListener("resize", onResize);
+    vv?.removeEventListener("resize", fitKeyboard);
+    vv?.removeEventListener("scroll", fitKeyboard);
     document.removeEventListener("keydown", onDocKey);
     removeStyle();
     if (S.expanded)

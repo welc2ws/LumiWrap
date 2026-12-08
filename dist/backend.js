@@ -1,6 +1,6 @@
 // @bun
 // src/shared.ts
-var VERSION = "0.2.0";
+var VERSION = "0.2.1";
 var SAMPLER_DEFS = [
   { key: "temperature", label: "Temperature", wire: "temperature", type: "float", min: 0, max: 2, step: 0.01, hint: 1 },
   { key: "maxTokens", label: "Max response", wire: "max_tokens", type: "int", min: 1, max: 128000, step: 1, hint: 8192 },
@@ -118,6 +118,19 @@ function normalizeSettings(raw) {
     tokenBudget: posOrNull(s.tokenBudget)
   };
 }
+var SIDE_SECTIONS = [
+  { title: "Identity", hint: `Full name, aliases (they double as lorebook trigger words), age, race or species, and role, like "squad medic" or "{{user}}'s landlord".` },
+  { title: "Current status", hint: "Where they are now and how they feel about it. One line each is plenty." },
+  { title: "Look", hint: "One or two sentences. Pick the one detail someone would use to describe them." },
+  { title: "Presence & body language", hint: "How they move and hold themselves. One distinctive physical habit is enough." },
+  { title: "Function in the story", hint: "Why scenes include them, and their connection to the main cast. If you cannot answer this, cut the character." },
+  { title: "Personality tags", hint: "Three is usually enough. Past five they stop being distinct." },
+  { title: "Behavior", hint: "One or two triggers: a condition, then an observable behaviour. Plus what they know and what they wrongly believe." },
+  { title: "What they want", hint: "A want gives them something to push for, so scenes with them go somewhere." },
+  { title: "Quirk", hint: "One repeatable, specific habit. More useful than backstory." },
+  { title: "Voice & example dialogue", hint: "Tone in a few words, then two lines. Speech, action, or a mix." },
+  { title: "Notes", hint: "Anything that does not fit the sections above." }
+];
 var SHORT_SECTIONS = [
   { title: "Identity", hint: "Name, age, role, what they are. The facts the story leans on." },
   { title: "Appearance", hint: "What someone notices first, then the details that come up in scenes." },
@@ -184,6 +197,16 @@ var BUILTIN_FORMATS = [
       { title: "Their world", hint: "History and people, in prose." }
     ],
     doodleNote: "Write flowing prose paragraphs. Section titles are only labels for organising and are not printed."
+  },
+  {
+    id: "side",
+    name: "Side character",
+    builtin: true,
+    enabled: true,
+    style: "xml",
+    wrapInName: true,
+    sections: SIDE_SECTIONS,
+    doodleNote: "The side character builder: tagged sections, kept short. One or two lines per section; a side character needs a function, a want and a quirk more than a backstory. Use this for supporting cast, not leads."
   },
   {
     id: "short",
@@ -1639,7 +1662,7 @@ You help the user write a character card and its lorebook inside LumiSheet. The 
 - New lore entries get specific trigger keywords (the words people would actually say in chat) and content that says what the thing is, why it matters to the character, and what it looks like in a scene.
 - Use ask_user when the choice is between a few clear options. Use plain questions for open ones.
 - Don't ask what the sheet or chat already answers. Read first.
-- A project can hold several character cards that share one lorebook and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person; otherwise put them on the graph with add_person or in the lorebook.
+- A project can hold several character cards that share one lorebook and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person (use format_id "side" for supporting cast who only need the short side character builder); otherwise put them on the graph with add_person or in the lorebook.
 - Keep the relationship graph up to date. When the user tells you how two people relate, draw it with add_relationship. Labels are short ("older sister", "owes her money"). Use reciprocal for mutual ties, one-way for feelings that may not be returned.
 - You cannot save to the user's library yourself. When the card is ready, call open_apply_review so the user can review and apply it.`;
 var S = (description, properties, required = []) => ({
@@ -3101,6 +3124,7 @@ async function handle(msg, userId) {
     case "rename_project": {
       const p = await needProject(userId, msg.id);
       await setText(you(userId), p, "project:name", String(msg.name || ""));
+      await saveProject(userId, p, true);
       await pushLists(userId);
       await pushProject(userId, p);
       return;
@@ -3122,8 +3146,10 @@ async function handle(msg, userId) {
     case "edit_text": {
       const p = await needProject(userId, msg.projectId);
       await setText(you(userId), p, String(msg.target), String(msg.value ?? ""));
-      if (msg.target === "project:name" || /^card:[^:]+:name$/.test(String(msg.target)))
+      if (msg.target === "project:name" || /^card:[^:]+:name$/.test(String(msg.target))) {
+        await saveProject(userId, p, true);
         await pushLists(userId);
+      }
       send(userId, { type: "history", projectId: p.id, history: await loadHistory(userId, p.id) });
       return;
     }

@@ -34,6 +34,7 @@ export const STYLES = `
 :has(> div > [data-spindle-extension-root].ls-host),:has(> [data-spindle-extension-root].ls-host){padding:0!important}
 .ls-host{height:100%;min-height:0;display:flex;flex-direction:column}
 .ls-host>.ls{flex:1}
+.ls{padding-bottom:var(--ls-kb,0px)!important;box-sizing:border-box;transition:padding-bottom .15s ease}
 .ls *{box-sizing:border-box}
 :where(.ls) button{font:inherit;color:inherit;cursor:pointer}
 :where(.ls) input,:where(.ls) textarea,:where(.ls) select{font:inherit;color:var(--ls-text)}

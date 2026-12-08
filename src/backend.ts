@@ -418,6 +418,7 @@ async function handle(msg: any, userId: string) {
     case 'rename_project': {
       const p = await needProject(userId, msg.id)
       await ops.setText(you(userId), p, 'project:name', String(msg.name || ''))
+      await store.saveProject(userId, p, true)
       await pushLists(userId)
       await pushProject(userId, p)
       return
@@ -441,7 +442,7 @@ async function handle(msg: any, userId: string) {
     case 'edit_text': {
       const p = await needProject(userId, msg.projectId)
       await ops.setText(you(userId), p, String(msg.target), String(msg.value ?? ''))
-      if (msg.target === 'project:name' || /^card:[^:]+:name$/.test(String(msg.target))) await pushLists(userId)
+      if (msg.target === 'project:name' || /^card:[^:]+:name$/.test(String(msg.target))) { await store.saveProject(userId, p, true); await pushLists(userId) }
       send(userId, { type: 'history', projectId: p.id, history: await store.loadHistory(userId, p.id) })
       return
     }

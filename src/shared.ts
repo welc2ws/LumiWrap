@@ -1,6 +1,6 @@
 // Types and pure helpers shared by the backend and the drawer.
 
-export const VERSION = '0.2.0'
+export const VERSION = '0.2.1'
 
 export type Author = 'you' | 'doodle' | 'system'
 
@@ -444,6 +444,21 @@ export interface Format {
   doodleNote: string
 }
 
+/** The lighter builder for side characters: enough to be memorable, nothing more. */
+const SIDE_SECTIONS: FormatSection[] = [
+  { title: 'Identity', hint: 'Full name, aliases (they double as lorebook trigger words), age, race or species, and role, like "squad medic" or "{{user}}\'s landlord".' },
+  { title: 'Current status', hint: 'Where they are now and how they feel about it. One line each is plenty.' },
+  { title: 'Look', hint: 'One or two sentences. Pick the one detail someone would use to describe them.' },
+  { title: 'Presence & body language', hint: 'How they move and hold themselves. One distinctive physical habit is enough.' },
+  { title: 'Function in the story', hint: 'Why scenes include them, and their connection to the main cast. If you cannot answer this, cut the character.' },
+  { title: 'Personality tags', hint: 'Three is usually enough. Past five they stop being distinct.' },
+  { title: 'Behavior', hint: 'One or two triggers: a condition, then an observable behaviour. Plus what they know and what they wrongly believe.' },
+  { title: 'What they want', hint: 'A want gives them something to push for, so scenes with them go somewhere.' },
+  { title: 'Quirk', hint: 'One repeatable, specific habit. More useful than backstory.' },
+  { title: 'Voice & example dialogue', hint: 'Tone in a few words, then two lines. Speech, action, or a mix.' },
+  { title: 'Notes', hint: 'Anything that does not fit the sections above.' },
+]
+
 const SHORT_SECTIONS: FormatSection[] = [
   { title: 'Identity', hint: 'Name, age, role, what they are. The facts the story leans on.' },
   { title: 'Appearance', hint: 'What someone notices first, then the details that come up in scenes.' },
@@ -498,6 +513,11 @@ export const BUILTIN_FORMATS: Format[] = [
       { title: 'Their world', hint: 'History and people, in prose.' },
     ],
     doodleNote: 'Write flowing prose paragraphs. Section titles are only labels for organising and are not printed.',
+  },
+  {
+    id: 'side', name: 'Side character', builtin: true, enabled: true, style: 'xml', wrapInName: true,
+    sections: SIDE_SECTIONS,
+    doodleNote: 'The side character builder: tagged sections, kept short. One or two lines per section; a side character needs a function, a want and a quirk more than a backstory. Use this for supporting cast, not leads.',
   },
   {
     id: 'short', name: 'Short sections', builtin: true, enabled: false, style: 'xml', wrapInName: true,

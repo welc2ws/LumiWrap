@@ -112,6 +112,7 @@ export function setup(ctx: SpindleFrontendContext) {
     relSel: null as string | null,
     relDraft: { from: '', to: '', label: '', reciprocal: true },
     outCardId: null as string | null,
+    renaming: null as { kind: 'project' | 'session'; id: string } | null,
   }
 
   const send = (m: Record<string, unknown>) => ctx.sendToBackend(m)
@@ -287,6 +288,26 @@ export function setup(ctx: SpindleFrontendContext) {
   }
 
   let lastBadge: string | null = null
+
+  // On phones the on-screen keyboard covers the bottom of the drawer without resizing it,
+  // so lift the layout by however much of LumiSheet the keyboard hides.
+  const vv = window.visualViewport
+  function fitKeyboard() {
+    if (!vv) return
+    const r = root.getBoundingClientRect()
+    const visibleBottom = vv.offsetTop + vv.height
+    const hidden = Math.max(0, Math.round(r.bottom - visibleBottom))
+    const kb = hidden > 60 ? hidden : 0
+    if (root.style.getPropertyValue('--ls-kb') !== kb + 'px') root.style.setProperty('--ls-kb', kb + 'px')
+    if (kb) {
+      const el = document.activeElement as HTMLElement | null
+      if (el && root.contains(el) && el.closest('.ls-composer')) requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' }))
+    }
+  }
+  vv?.addEventListener('resize', fitKeyboard)
+  vv?.addEventListener('scroll', fitKeyboard)
+  root.addEventListener('focusin', () => setTimeout(fitKeyboard, 300))
+  root.addEventListener('focusout', () => setTimeout(fitKeyboard, 300))
   let pendingFocus: string | null = null
 
   function renderThreadOnly() {
@@ -465,6 +486,7 @@ export function setup(ctx: SpindleFrontendContext) {
     const add = act === 'card-pick' ? `<span style="position:relative;flex:none"><button class="ls-cpill add" data-act="menu" data-menu="add-card" title="Add a card to this project">${I.plus}<span class="ls-cpill-name">Card</span></button>
       ${S.menu === 'add-card' ? `<div class="ls-menu right">
         <button data-act="card-add">${I.plus} Blank card</button>
+        ${S.formats.some(f => f.id === 'side' && f.enabled) ? `<button data-act="card-add" data-format="side">${I.user} Side character</button>` : ''}
         <button data-act="open-picker" data-mode="add">${I.user} From your library</button>
         <button data-act="import-card" data-into="1">${I.upload} From a card file</button>
         <button data-act="card-duplicate" data-id="${active.id}">${I.copy} Copy of ${esc(cardDisplayName(active))}</button>
@@ -979,7 +1001,10 @@ export function setup(ctx: SpindleFrontendContext) {
       <div class="ls-ddhead">
         <div class="ls-ddrow">
           <span class="ls-ddmark sm" title="Doodle">${I.doodle}</span>
-          <select class="ls-select ls-grow" data-change="session" title="Doodle chats">${sessionOptions()}</select>
+          ${S.renaming?.kind === 'session' && S.renaming.id === S.session?.id
+            ? `<input class="ls-input ls-grow" style="min-width:0" data-fkey="rename" data-role="rename" value="${esc(S.session?.title ?? '')}" aria-label="Chat name">
+               <button class="ls-icon" data-act="rename-save" title="Save">${I.check}</button><button class="ls-icon" data-act="rename-cancel" title="Cancel">${I.x}</button>`
+            : `<select class="ls-select ls-grow" data-change="session" title="Doodle chats">${sessionOptions()}</select>`}
           <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
           <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
           ${S.menu === 'session' ? `<div class="ls-menu" style="right:0;top:34px">
@@ -1136,7 +1161,11 @@ export function setup(ctx: SpindleFrontendContext) {
         <button class="ls-btn" data-act="open-picker" data-mode="new">${I.user} From a library card</button>
         <button class="ls-btn" data-act="import-card">${I.upload} Import a card file</button>
       </div>
-      <div class="ls-list">${S.projects.length ? S.projects.map(p => `<div class="ls-litem${p.id === cur ? ' on' : ''}">
+      <div class="ls-list">${S.projects.length ? S.projects.map(p => S.renaming?.kind === 'project' && S.renaming.id === p.id ? `<div class="ls-litem on">
+        <input class="ls-input" style="flex:1;min-width:0" data-fkey="rename" data-role="rename" value="${esc(p.name)}" aria-label="Project name">
+        <button class="ls-btn small primary" data-act="rename-save">${I.check} Save</button>
+        <button class="ls-btn small ghost" data-act="rename-cancel">Cancel</button>
+      </div>` : `<div class="ls-litem${p.id === cur ? ' on' : ''}">
         <button class="ls-btn ghost ls-lmain" style="justify-content:flex-start;text-align:left;padding:0" data-act="open-project" data-id="${p.id}">
           <span style="display:flex;flex-direction:column;min-width:0"><span class="ls-lname">${esc(p.name)}</span>
           <span class="ls-sub">${esc(p.cardNames.length > 1 ? `${p.cardNames.length} cards: ${p.cardNames.join(', ')}` : p.editingCount ? `Editing ${p.cardNames[0] ?? ''}` : 'New card')} · ${p.entryCount} lore${p.linkCount ? ` · ${p.linkCount} links` : ''} · ${timeAgo(p.updatedAt)}</span></span></button>
@@ -1362,6 +1391,25 @@ export function setup(ctx: SpindleFrontendContext) {
     render()
   }
 
+  function startRename(kind: 'project' | 'session', id: string) {
+    S.renaming = { kind, id }
+    render()
+    const el = root.querySelector('[data-role="rename"]') as HTMLInputElement | null
+    el?.focus()
+    el?.select()
+  }
+  function saveRename() {
+    const r = S.renaming
+    const el = root.querySelector('[data-role="rename"]') as HTMLInputElement | null
+    S.renaming = null
+    const v = el?.value.trim() ?? ''
+    if (r && v) {
+      if (r.kind === 'project') send({ type: 'rename_project', id: r.id, name: v })
+      else send({ type: 'session_rename', id: r.id, title: v })
+    }
+    render()
+  }
+
   function op(o: Record<string, unknown>) {
     if (!S.project) return
     flushEdits()
@@ -1484,12 +1532,9 @@ export function setup(ctx: SpindleFrontendContext) {
         render()
         return
       }
-      case 'rename-project': {
-        const cur = S.projects.find(x => x.id === id)
-        const name = window.prompt('Rename project', cur?.name ?? '')
-        if (name !== null && name.trim()) send({ type: 'rename_project', id, name: name.trim() })
-        return
-      }
+      case 'rename-project': startRename('project', id); return
+      case 'rename-cancel': S.renaming = null; render(); return
+      case 'rename-save': saveRename(); return
       case 'dup-project': send({ type: 'project_duplicate', id }); S.overlay = null; render(); return
       case 'delete-project':
         S.armed = null
@@ -1639,7 +1684,7 @@ export function setup(ctx: SpindleFrontendContext) {
       case 'unlink-character': S.armed = null; op({ kind: 'unlink_character', cardId: t.dataset.card ?? ac(p).id }); return
       case 'card-pick': S.activeCardId = id; S.outCardId = id; S.menu = null; render(); (root.querySelector('[data-pane="main"]') as HTMLElement | null)?.scrollTo({ top: 0 }); return
       case 'out-card': S.outCardId = id; S.activeCardId = id; render(); return
-      case 'card-add': S.menu = null; op({ kind: 'add_card', name: '' }); return
+      case 'card-add': S.menu = null; op({ kind: 'add_card', name: '', formatId: t.dataset.format ?? null }); return
       case 'card-duplicate': S.menu = null; op({ kind: 'duplicate_card', cardId: id }); return
       case 'card-move': op({ kind: 'move_card', cardId: id, to: Number(t.dataset.to) }); return
       case 'card-remove': {
@@ -1817,11 +1862,7 @@ export function setup(ctx: SpindleFrontendContext) {
       case 'session-new': S.menu = null; send({ type: 'session_new', projectId: p.id }); return
       case 'session-rename': {
         S.menu = null
-        const s = S.session
-        if (!s) return
-        const title = window.prompt('Rename this chat', s.title)
-        if (title !== null) send({ type: 'session_rename', id: s.id, title })
-        render()
+        if (S.session) startRename('session', S.session.id)
         return
       }
       case 'session-link': S.menu = null; if (S.session) send({ type: 'session_link', id: S.session.id, projectId: p.id, linked: t.dataset.linked === 'true' }); return
@@ -2005,6 +2046,7 @@ export function setup(ctx: SpindleFrontendContext) {
 
   root.addEventListener('keydown', e => {
     const el = e.target as HTMLElement
+    if (el.dataset?.role === 'rename' && e.key === 'Escape') { e.preventDefault(); S.renaming = null; render(); return }
     if (e.key === 'Escape') {
       if (S.menu) { S.menu = null; render(); return }
       if (S.overlay) { S.overlay = null; render(); return }
@@ -2019,6 +2061,8 @@ export function setup(ctx: SpindleFrontendContext) {
       return
     }
     if (el.dataset?.role === 'picker-search' && e.key === 'Enter') e.preventDefault()
+    if (el.dataset?.role === 'rename' && e.key === 'Enter') { e.preventDefault(); saveRename(); return }
+    if (el.dataset?.role === 'rename' && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); S.renaming = null; render(); return }
   })
 
   root.addEventListener('focusout', e => {
@@ -2187,6 +2231,8 @@ export function setup(ctx: SpindleFrontendContext) {
     flushEdits()
     unsub()
     window.removeEventListener('resize', onResize)
+    vv?.removeEventListener('resize', fitKeyboard)
+    vv?.removeEventListener('scroll', fitKeyboard)
     document.removeEventListener('keydown', onDocKey)
     removeStyle()
     if (S.expanded) setExpanded(false)
