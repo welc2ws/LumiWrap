@@ -3,7 +3,8 @@
   "name": "LumiSheet",
   "identifier": "lumisheet",
   "author": "welc2ws",
-  "homepage": "",
+  "github": "https://github.com/welc2ws/LumiSheet",
+  "homepage": "https://github.com/welc2ws/LumiSheet",
   "description": "",
   "permissions": [
     "generation",
