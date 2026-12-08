@@ -22,6 +22,7 @@ import {
   type Format,
   type LoreEntry,
   type Project,
+  type Session,
 } from './shared'
 import * as store from './store'
 import * as ops from './ops'
@@ -292,6 +293,21 @@ async function applyCommit(userId: string, p: Project, choice: { cards: CardChoi
   const summary = done.length ? done.join(', ') : 'nothing to change'
   await store.record(userId, p.id, { author: 'you', kind: 'apply', target: 'project:apply', label: `Applied to library: ${summary}`, before: '', after: '', sessionId: null })
   return summary
+}
+
+// ---------- Doodle turns ----------
+
+async function startTurn(userId: string, p: Project, s: Session, userMsg: DoodleMessage) {
+  await store.saveSession(userId, s)
+  await store.saveProject(userId, p, true)
+  await pushLists(userId)
+  send(userId, { type: 'session', session: s, running: true })
+  doodle.runTurn({
+    userId, session: s, project: p, userMessage: userMsg,
+    send: payload => send(userId, payload),
+    pushProject: proj => { pushProject(userId, proj).catch(() => {}) },
+  }).catch(err => send(userId, { type: 'error', message: err?.message || String(err) }))
+    .finally(() => { pushLists(userId).catch(() => {}) })
 }
 
 // ---------- import files ----------
@@ -756,7 +772,9 @@ async function handle(msg: any, userId: string) {
     case 'compact_now': {
       const s = await store.loadSession(userId, String(msg.id))
       if (!s) return
+      if (doodle.isRunning(s.id)) throw new Error('Wait for Doodle to finish first.')
       const ok = await doodle.compact(userId, s, await store.loadSettings(userId), true, new AbortController().signal)
+        .catch(err => { send(userId, { type: 'session', session: s, running: false }); throw err })
       await store.saveSession(userId, s)
       send(userId, { type: 'session', session: s, running: doodle.isRunning(s.id) })
       send(userId, { type: 'toast', text: ok ? 'Older messages summarized.' : 'Nothing old enough to summarize yet.' })
@@ -804,16 +822,25 @@ async function handle(msg: any, userId: string) {
       }
       const userMsg: DoodleMessage = { id: uid('m'), role: 'user', text: String(msg.text || ''), attachments: atts, tools: [], ts: Date.now() }
       s.messages.push(userMsg)
-      await store.saveSession(userId, s)
-      await store.saveProject(userId, p, true)
-      await pushLists(userId)
-      send(userId, { type: 'session', session: s, running: true })
-      doodle.runTurn({
-        userId, session: s, project: p, userMessage: userMsg,
-        send: payload => send(userId, payload),
-        pushProject: proj => { pushProject(userId, proj).catch(() => {}) },
-      }).catch(err => send(userId, { type: 'error', message: err?.message || String(err) }))
-        .finally(() => { pushLists(userId).catch(() => {}) })
+      await startTurn(userId, p, s, userMsg)
+      return
+    }
+    case 'message_edit': {
+      const s = await store.loadSession(userId, String(msg.sessionId))
+      if (!s) throw new Error('That chat is gone.')
+      if (doodle.isRunning(s.id)) throw new Error('Doodle is still working. Wait or press stop.')
+      const i = s.messages.findIndex(m => m.id === msg.messageId && m.role === 'user')
+      if (i < 0) throw new Error('That message is gone.')
+      const text = String(msg.text || '').trim()
+      if (!text) throw new Error('The message is empty.')
+      const p = await needProject(userId, msg.projectId)
+      const m = s.messages[i]
+      m.text = text
+      m.ts = Date.now()
+      // everything after the edited message is replaced by Doodle's new reply
+      s.messages.splice(i + 1)
+      if (s.summarizedCount > i) { s.summarizedCount = i; s.summary = '' }
+      await startTurn(userId, p, s, m)
       return
     }
     case 'doodle_stop':

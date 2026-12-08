@@ -1,6 +1,6 @@
 // @bun
 // src/shared.ts
-var VERSION = "0.2.1";
+var VERSION = "0.2.2";
 var SAMPLER_DEFS = [
   { key: "temperature", label: "Temperature", wire: "temperature", type: "float", min: 0, max: 2, step: 0.01, hint: 1 },
   { key: "maxTokens", label: "Max response", wire: "max_tokens", type: "int", min: 1, max: 128000, step: 1, hint: 8192 },
@@ -2254,17 +2254,20 @@ function estimate(messages) {
   }
   return n;
 }
+function contextUse(session, s) {
+  const ctxSize = s.samplers.contextSize ?? 128000;
+  const live = session.messages.slice(session.summarizedCount);
+  const last = [...live].reverse().find((m) => m.role === "assistant" && m.usage?.prompt);
+  const est = estTokens(session.summary || "") + live.reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === "text" ? estTokens(a.text ?? "") : 1200), 0), 0);
+  return Math.max(last?.usage?.prompt ?? 0, est) / ctxSize;
+}
 async function compact(userId, session, s, force, signal) {
-  const keep = 6;
+  const keep = force ? 2 : 6;
   const end = session.messages.length - keep;
   if (end <= session.summarizedCount)
     return false;
-  if (!force) {
-    const ctxSize = s.samplers.contextSize ?? 128000;
-    const est = session.messages.slice(session.summarizedCount).reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === "text" ? estTokens(a.text ?? "") : 1200), 0), 0);
-    if (est < ctxSize * 0.6)
-      return false;
-  }
+  if (!force && contextUse(session, s) < 0.84)
+    return false;
   const chunk = session.messages.slice(session.summarizedCount, end);
   const transcript = chunk.map((m) => `${m.role === "user" ? "User" : "Doodle"}: ${m.role === "assistant" ? assistantText(m) : m.text}${m.attachments.length ? ` [attached: ${m.attachments.map((a) => a.name).join(", ")}]` : ""}`).join(`
 
@@ -2964,6 +2967,24 @@ async function applyCommit(userId, p, choice) {
   await record(userId, p.id, { author: "you", kind: "apply", target: "project:apply", label: `Applied to library: ${summary}`, before: "", after: "", sessionId: null });
   return summary;
 }
+async function startTurn(userId, p, s, userMsg) {
+  await saveSession(userId, s);
+  await saveProject(userId, p, true);
+  await pushLists(userId);
+  send(userId, { type: "session", session: s, running: true });
+  runTurn({
+    userId,
+    session: s,
+    project: p,
+    userMessage: userMsg,
+    send: (payload) => send(userId, payload),
+    pushProject: (proj) => {
+      pushProject(userId, proj).catch(() => {});
+    }
+  }).catch((err) => send(userId, { type: "error", message: err?.message || String(err) })).finally(() => {
+    pushLists(userId).catch(() => {});
+  });
+}
 async function cardFromFile(name, b64) {
   const bytes = base64ToBytes(b64);
   let payload;
@@ -3539,7 +3560,12 @@ async function handle(msg, userId) {
       const s = await loadSession(userId, String(msg.id));
       if (!s)
         return;
-      const ok = await compact(userId, s, await loadSettings(userId), true, new AbortController().signal);
+      if (isRunning(s.id))
+        throw new Error("Wait for Doodle to finish first.");
+      const ok = await compact(userId, s, await loadSettings(userId), true, new AbortController().signal).catch((err) => {
+        send(userId, { type: "session", session: s, running: false });
+        throw err;
+      });
       await saveSession(userId, s);
       send(userId, { type: "session", session: s, running: isRunning(s.id) });
       send(userId, { type: "toast", text: ok ? "Older messages summarized." : "Nothing old enough to summarize yet." });
@@ -3602,22 +3628,31 @@ async function handle(msg, userId) {
       }
       const userMsg = { id: uid("m"), role: "user", text: String(msg.text || ""), attachments: atts, tools: [], ts: Date.now() };
       s.messages.push(userMsg);
-      await saveSession(userId, s);
-      await saveProject(userId, p, true);
-      await pushLists(userId);
-      send(userId, { type: "session", session: s, running: true });
-      runTurn({
-        userId,
-        session: s,
-        project: p,
-        userMessage: userMsg,
-        send: (payload) => send(userId, payload),
-        pushProject: (proj) => {
-          pushProject(userId, proj).catch(() => {});
-        }
-      }).catch((err) => send(userId, { type: "error", message: err?.message || String(err) })).finally(() => {
-        pushLists(userId).catch(() => {});
-      });
+      await startTurn(userId, p, s, userMsg);
+      return;
+    }
+    case "message_edit": {
+      const s = await loadSession(userId, String(msg.sessionId));
+      if (!s)
+        throw new Error("That chat is gone.");
+      if (isRunning(s.id))
+        throw new Error("Doodle is still working. Wait or press stop.");
+      const i = s.messages.findIndex((m) => m.id === msg.messageId && m.role === "user");
+      if (i < 0)
+        throw new Error("That message is gone.");
+      const text = String(msg.text || "").trim();
+      if (!text)
+        throw new Error("The message is empty.");
+      const p = await needProject(userId, msg.projectId);
+      const m = s.messages[i];
+      m.text = text;
+      m.ts = Date.now();
+      s.messages.splice(i + 1);
+      if (s.summarizedCount > i) {
+        s.summarizedCount = i;
+        s.summary = "";
+      }
+      await startTurn(userId, p, s, m);
       return;
     }
     case "doodle_stop":

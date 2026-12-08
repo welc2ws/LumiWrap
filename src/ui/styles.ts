@@ -147,6 +147,29 @@ select.ls-input{padding:6px 8px}
 .ls-btools{display:none;gap:1px;flex:none}
 .ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{display:flex}
 
+/* memory ring */
+.ls-chint .ls-grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ls-ring{position:relative;flex:none;display:grid;place-items:center;width:24px;height:24px;margin:-3px 4px -3px -2px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.ls-ring:hover:not(:disabled){background:var(--ls-hover)}
+.ls-ring:disabled{cursor:default;opacity:.6}
+.ls-ring.busy{opacity:.55;cursor:progress}
+.ls-ring.busy svg{animation:ls-spin 1.2s linear infinite}
+.ls-ring svg{width:18px;height:18px;display:block}
+.ls-ring-track{stroke:var(--ls-border)}
+.ls-ring-fill{stroke:var(--ls-primary);transition:stroke-dashoffset .4s ease}
+.ls-ring.near-limit .ls-ring-fill{stroke:var(--lumiverse-warning,#e0a24a)}
+.ls-ring.at-limit .ls-ring-fill{stroke:var(--ls-danger)}
+.ls-ring-tip{position:absolute;left:-4px;bottom:calc(100% + 8px);z-index:40;width:220px;display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:var(--ls-radius);background:var(--ls-raised);border:1px solid var(--ls-border);box-shadow:0 10px 24px rgba(0,0,0,.35);font-size:11.5px;line-height:1.4;color:var(--ls-muted);text-align:left;white-space:normal;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity var(--ls-fast),transform var(--ls-fast)}
+.ls-ring-tip b{color:var(--ls-text);font-size:12px}
+.ls-ring:hover .ls-ring-tip,.ls-ring:focus-visible .ls-ring-tip{opacity:1;transform:translateY(0)}
+@keyframes ls-spin{to{transform:rotate(360deg)}}
+
+/* editing a sent message */
+.ls-msg.user.editing{align-items:stretch;width:100%}
+.ls-msg-edit{width:100%;box-sizing:border-box;min-height:64px;resize:none;padding:9px 11px;border-radius:var(--ls-radius);border:1px solid var(--ls-primary);background:var(--ls-raised);color:var(--ls-text);font:inherit;font-size:13.5px;line-height:1.5;outline:none}
+.ls-msg-editnote{margin:6px 2px 0;font-size:11.5px}
+.ls-msg-editbar{display:flex;justify-content:flex-end;gap:6px;margin-top:6px}
+
 /* card strip */
 .ls-cstripwrap{flex:none;display:flex;gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--ls-border-soft);background:var(--ls-bg)}
 .ls.expanded .ls-cstripwrap{padding:8px max(16px,calc((100% - 760px) / 2))}
@@ -366,7 +389,7 @@ select.ls-input{padding:6px 8px}
 .ls-send{width:32px;height:32px;border-radius:50%;border:0;background:var(--ls-primary);color:var(--lumiverse-primary-contrast,#fff);display:grid;place-items:center;flex:none}
 .ls-send:hover{filter:brightness(1.08)}
 .ls-send.stop{background:var(--ls-danger);color:#fff}
-.ls-chint{display:flex;justify-content:space-between;gap:8px;color:var(--ls-dim);font-size:10px;padding:0 6px}
+.ls-chint{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ls-dim);font-size:10px;padding:0 6px}
 .ls-ddempty{text-align:center;color:var(--ls-muted);padding:24px 6px;margin-top:auto!important;margin-bottom:auto}
 .ls-ddempty .ls-ddmark{margin:0 auto 10px}
 .ls-ddempty h3{margin:0 0 6px;color:var(--ls-text);font-size:15px}

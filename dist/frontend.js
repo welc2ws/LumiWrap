@@ -611,6 +611,29 @@ select.ls-input{padding:6px 8px}
 .ls-btools{display:none;gap:1px;flex:none}
 .ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{display:flex}
 
+/* memory ring */
+.ls-chint .ls-grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ls-ring{position:relative;flex:none;display:grid;place-items:center;width:24px;height:24px;margin:-3px 4px -3px -2px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.ls-ring:hover:not(:disabled){background:var(--ls-hover)}
+.ls-ring:disabled{cursor:default;opacity:.6}
+.ls-ring.busy{opacity:.55;cursor:progress}
+.ls-ring.busy svg{animation:ls-spin 1.2s linear infinite}
+.ls-ring svg{width:18px;height:18px;display:block}
+.ls-ring-track{stroke:var(--ls-border)}
+.ls-ring-fill{stroke:var(--ls-primary);transition:stroke-dashoffset .4s ease}
+.ls-ring.near-limit .ls-ring-fill{stroke:var(--lumiverse-warning,#e0a24a)}
+.ls-ring.at-limit .ls-ring-fill{stroke:var(--ls-danger)}
+.ls-ring-tip{position:absolute;left:-4px;bottom:calc(100% + 8px);z-index:40;width:220px;display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:var(--ls-radius);background:var(--ls-raised);border:1px solid var(--ls-border);box-shadow:0 10px 24px rgba(0,0,0,.35);font-size:11.5px;line-height:1.4;color:var(--ls-muted);text-align:left;white-space:normal;opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity var(--ls-fast),transform var(--ls-fast)}
+.ls-ring-tip b{color:var(--ls-text);font-size:12px}
+.ls-ring:hover .ls-ring-tip,.ls-ring:focus-visible .ls-ring-tip{opacity:1;transform:translateY(0)}
+@keyframes ls-spin{to{transform:rotate(360deg)}}
+
+/* editing a sent message */
+.ls-msg.user.editing{align-items:stretch;width:100%}
+.ls-msg-edit{width:100%;box-sizing:border-box;min-height:64px;resize:none;padding:9px 11px;border-radius:var(--ls-radius);border:1px solid var(--ls-primary);background:var(--ls-raised);color:var(--ls-text);font:inherit;font-size:13.5px;line-height:1.5;outline:none}
+.ls-msg-editnote{margin:6px 2px 0;font-size:11.5px}
+.ls-msg-editbar{display:flex;justify-content:flex-end;gap:6px;margin-top:6px}
+
 /* card strip */
 .ls-cstripwrap{flex:none;display:flex;gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--ls-border-soft);background:var(--ls-bg)}
 .ls.expanded .ls-cstripwrap{padding:8px max(16px,calc((100% - 760px) / 2))}
@@ -830,7 +853,7 @@ select.ls-input{padding:6px 8px}
 .ls-send{width:32px;height:32px;border-radius:50%;border:0;background:var(--ls-primary);color:var(--lumiverse-primary-contrast,#fff);display:grid;place-items:center;flex:none}
 .ls-send:hover{filter:brightness(1.08)}
 .ls-send.stop{background:var(--ls-danger);color:#fff}
-.ls-chint{display:flex;justify-content:space-between;gap:8px;color:var(--ls-dim);font-size:10px;padding:0 6px}
+.ls-chint{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ls-dim);font-size:10px;padding:0 6px}
 .ls-ddempty{text-align:center;color:var(--ls-muted);padding:24px 6px;margin-top:auto!important;margin-bottom:auto}
 .ls-ddempty .ls-ddmark{margin:0 auto 10px}
 .ls-ddempty h3{margin:0 0 6px;color:var(--ls-text);font-size:15px}
@@ -1575,7 +1598,9 @@ function setup(ctx) {
     relSel: null,
     relDraft: { from: "", to: "", label: "", reciprocal: true },
     outCardId: null,
-    renaming: null
+    renaming: null,
+    editingMsg: null,
+    compacting: false
   };
   const send = (m) => ctx.sendToBackend(m);
   let reqN = 0;
@@ -1765,7 +1790,7 @@ function setup(ctx) {
     const ob = root.querySelector(".ls-obody");
     if (ob)
       ob.scrollTop = overlayScroll;
-    root.querySelectorAll("textarea.ls-text, .ls-cbox textarea, .ls-review textarea").forEach(autosize);
+    root.querySelectorAll("textarea.ls-text, .ls-cbox textarea, .ls-review textarea, textarea.ls-msg-edit").forEach(autosize);
     restoreFocus(f);
     const badge = badgeCount() ? String(badgeCount()) : null;
     if (badge !== lastBadge) {
@@ -2548,7 +2573,7 @@ ${x.body}`).join(`
           <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
           ${sendBtn()}
         </div>
-        <div class="ls-chint"><span>${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ""}` : ""}</span><span>Enter to send · Shift+Enter for a new line</span></div>
+        <div class="ls-chint">${contextRing()}<span class="ls-grow">${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ""}` : ""}</span><span>${esc(sendHint())}</span></div>
       </div></div>
     </div>`;
   }
@@ -2583,9 +2608,17 @@ ${x.body}`).join(`
   function msgActions(m) {
     if (S.running)
       return "";
-    return `<div class="ls-msg-actions"><button class="ls-icon xs" data-act="copy-msg" data-id="${m.id}" title="Copy">${I.copy}</button><button class="ls-icon xs" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button></div>`;
+    return `<div class="ls-msg-actions">${m.role === "user" && m.text ? `<button class="ls-icon xs" data-act="msg-edit" data-id="${m.id}" title="Edit and resend">${I.edit}</button>` : ""}<button class="ls-icon xs" data-act="copy-msg" data-id="${m.id}" title="Copy">${I.copy}</button><button class="ls-icon xs" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button></div>`;
   }
   function userMsg(m) {
+    if (S.editingMsg?.id === m.id) {
+      const after = S.session ? S.session.messages.length - 1 - S.session.messages.findIndex((x) => x.id === m.id) : 0;
+      return `<div class="ls-msg user editing">
+        <textarea class="ls-msg-edit" data-fkey="msg-edit" data-role="msg-edit" rows="3">${esc(S.editingMsg.text)}</textarea>
+        ${after ? `<p class="ls-sub ls-msg-editnote">Doodle answers again from here. The ${after} message${after === 1 ? "" : "s"} after this one go away. Changes she already made to the sheet stay, and you can undo them in History.</p>` : ""}
+        <div class="ls-msg-editbar"><button class="ls-btn small ghost" data-act="msg-edit-cancel">Cancel</button><button class="ls-btn small primary" data-act="msg-edit-save">Save and resend</button></div>
+      </div>`;
+    }
     return `<div class="ls-msg user">
       ${m.text ? `<div class="ls-bubble">${esc(m.text)}</div>` : ""}${attChips(m)}
       <div class="ls-msg-foot"><span class="ls-msg-meta">${clockTime(m.ts)}</span>${msgActions(m)}</div>
@@ -2893,6 +2926,78 @@ ${x.body}`).join(`
       ta.focus();
       ta.setSelectionRange(ta.value.length, ta.value.length);
     }
+  }
+  function enterSends() {
+    const mobile = window.matchMedia?.("(pointer: coarse)").matches === true || window.innerWidth <= 600;
+    let pref = { desktop: true, mobile: false };
+    try {
+      const prefix = "lumiverse:device:input-bar-enter-to-send";
+      for (let i = 0;i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k !== prefix && !k.startsWith(prefix + ":"))
+          continue;
+        const raw = localStorage.getItem(k);
+        if (raw === "true" || raw === "false") {
+          pref = { desktop: raw === "true", mobile: raw === "true" };
+          break;
+        }
+        const v = raw ? JSON.parse(raw) : null;
+        if (v && typeof v === "object") {
+          pref = { desktop: v.desktop !== false, mobile: v.mobile === true };
+          break;
+        }
+      }
+    } catch {}
+    return mobile ? pref.mobile : pref.desktop;
+  }
+  const modKey = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
+  function sendHint() {
+    const touch = window.matchMedia?.("(pointer: coarse)").matches === true;
+    if (enterSends())
+      return "Enter to send · Shift+Enter for a new line";
+    return touch ? "Tap send to send" : `${modKey()}+Enter to send · Enter for a new line`;
+  }
+  function contextUse() {
+    const sess = S.session;
+    if (!sess)
+      return 0;
+    const ctxSize = S.settings?.samplers.contextSize ?? 128000;
+    const live = sess.messages.slice(sess.summarizedCount);
+    const last = [...live].reverse().find((m) => m.role === "assistant" && m.usage?.prompt);
+    const est = estTokens(sess.summary || "") + live.reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === "text" ? estTokens(a.text ?? "") : 1200), 0), 0);
+    return Math.max(0, Math.min(1, Math.max(last?.usage?.prompt ?? 0, est) / ctxSize));
+  }
+  function contextRing() {
+    const sess = S.session;
+    const used = contextUse();
+    const left = Math.round((1 - used) * 100);
+    const C = 94.2;
+    const cls = used >= 0.84 ? " at-limit" : used >= 0.6 ? " near-limit" : "";
+    const auto = S.settings?.autoCompaction !== false;
+    const main = S.compacting ? "Summarizing…" : !sess || used === 0 ? "Memory fully available." : `${left}% of Doodle's memory left.`;
+    const sub = S.compacting ? "Folding older messages into a summary." : sess?.summary ? `Older messages are summarized. ${auto ? "Summarizes again at 84% used." : "Automatic summaries are off."} Click to summarize now.` : auto ? "Summarizes automatically at 84% used. Click to summarize now." : "Automatic summaries are off. Click to summarize now.";
+    const can = !!sess && !S.running && !S.compacting;
+    return `<button class="ls-ring${cls}${S.compacting ? " busy" : ""}" data-act="ring-compact" ${can ? "" : "disabled"} aria-label="${esc(main)} ${esc(sub)}">
+      <svg viewBox="0 0 36 36"><circle class="ls-ring-track" cx="18" cy="18" r="15" fill="none" stroke-width="3.2"/><circle class="ls-ring-fill" cx="18" cy="18" r="15" fill="none" stroke-width="3.2" stroke-dasharray="${C} ${C}" stroke-dashoffset="${(C * (1 - used)).toFixed(1)}" transform="rotate(-90 18 18)" stroke-linecap="round"/></svg>
+      <span class="ls-ring-tip"><b>${esc(main)}</b><span>${esc(sub)}</span></span>
+    </button>`;
+  }
+  function saveMsgEdit() {
+    const e = S.editingMsg;
+    const p = S.project;
+    if (!e || !p || !S.session || S.running)
+      return;
+    const ta = root.querySelector('[data-role="msg-edit"]');
+    const text = (ta?.value ?? e.text).trim();
+    if (!text) {
+      toast("The message is empty.", true);
+      return;
+    }
+    flushEdits();
+    S.editingMsg = null;
+    S.running = true;
+    send({ type: "message_edit", projectId: p.id, sessionId: S.session.id, messageId: e.id, text });
+    render();
   }
   function doSend() {
     const p = S.project;
@@ -3647,8 +3752,10 @@ ${compiledValue(c, k)}`).join(`
         return;
       case "compact-now":
         S.menu = null;
-        if (S.session)
+        if (S.session && !S.running) {
+          S.compacting = true;
           send({ type: "compact_now", id: S.session.id });
+        }
         render();
         return;
       case "clear-summary":
@@ -3775,6 +3882,34 @@ ${compiledValue(c, k)}`).join(`
         if (S.session)
           send({ type: "message_delete", sessionId: S.session.id, messageId: id });
         return;
+      case "msg-edit": {
+        const m = S.session?.messages.find((x) => x.id === id);
+        if (!m || S.running)
+          return;
+        S.editingMsg = { id, text: m.text };
+        render();
+        const ta = root.querySelector('[data-role="msg-edit"]');
+        if (ta) {
+          autosize(ta);
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+        return;
+      }
+      case "msg-edit-cancel":
+        S.editingMsg = null;
+        render();
+        return;
+      case "msg-edit-save":
+        saveMsgEdit();
+        return;
+      case "ring-compact":
+        if (!S.session || S.running || S.compacting)
+          return;
+        S.compacting = true;
+        send({ type: "compact_now", id: S.session.id });
+        render();
+        return;
     }
   });
   let pendingOpenEntry = false;
@@ -3828,6 +3963,12 @@ ${compiledValue(c, k)}`).join(`
     const role = el.dataset.role;
     if (role === "composer") {
       S.composer.text = el.value;
+      autosize(el);
+      return;
+    }
+    if (role === "msg-edit") {
+      if (S.editingMsg)
+        S.editingMsg.text = el.value;
       autosize(el);
       return;
     }
@@ -3960,6 +4101,12 @@ ${compiledValue(c, k)}`).join(`
       render();
       return;
     }
+    if (el.dataset?.role === "msg-edit" && e.key === "Escape") {
+      e.preventDefault();
+      S.editingMsg = null;
+      render();
+      return;
+    }
     if (e.key === "Escape") {
       if (S.menu) {
         S.menu = null;
@@ -3976,10 +4123,27 @@ ${compiledValue(c, k)}`).join(`
         return;
       }
     }
-    if (el.dataset?.role === "composer" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      doSend();
+    if (el.dataset?.role === "composer" && e.key === "Enter" && !e.isComposing) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod || !e.shiftKey && !e.altKey && enterSends()) {
+        e.preventDefault();
+        doSend();
+      }
       return;
+    }
+    if (el.dataset?.role === "msg-edit") {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        S.editingMsg = null;
+        render();
+        return;
+      }
+      if (e.key === "Enter" && !e.isComposing && (e.ctrlKey || e.metaKey || !e.shiftKey && enterSends())) {
+        e.preventDefault();
+        saveMsgEdit();
+        return;
+      }
     }
     if (el.dataset?.role === "comment-draft" && e.key === "Enter") {
       e.preventDefault();
@@ -4125,6 +4289,9 @@ ${compiledValue(c, k)}`).join(`
         }
         return;
       case "session":
+        S.compacting = false;
+        if (S.editingMsg && !msg.session?.messages?.some((x) => x.id === S.editingMsg.id))
+          S.editingMsg = null;
         S.session = msg.session;
         S.running = !!msg.running;
         render();
@@ -4225,8 +4392,12 @@ ${compiledValue(c, k)}`).join(`
           S.overlay.busy = false;
           render();
         }
-        if (msg.requestType === "doodle_send") {
+        if (msg.requestType === "doodle_send" || msg.requestType === "message_edit") {
           S.running = false;
+          render();
+        }
+        if (msg.requestType === "compact_now" && S.compacting) {
+          S.compacting = false;
           render();
         }
         return;

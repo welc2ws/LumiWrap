@@ -113,6 +113,8 @@ export function setup(ctx: SpindleFrontendContext) {
     relDraft: { from: '', to: '', label: '', reciprocal: true },
     outCardId: null as string | null,
     renaming: null as { kind: 'project' | 'session'; id: string } | null,
+    editingMsg: null as { id: string; text: string } | null,
+    compacting: false,
   }
 
   const send = (m: Record<string, unknown>) => ctx.sendToBackend(m)
@@ -281,7 +283,7 @@ export function setup(ctx: SpindleFrontendContext) {
     if (t2) t2.scrollTop = threadAtBottom ? t2.scrollHeight : threadScroll
     const ob = root.querySelector('.ls-obody') as HTMLElement | null
     if (ob) ob.scrollTop = overlayScroll
-    root.querySelectorAll<HTMLTextAreaElement>('textarea.ls-text, .ls-cbox textarea, .ls-review textarea').forEach(autosize)
+    root.querySelectorAll<HTMLTextAreaElement>('textarea.ls-text, .ls-cbox textarea, .ls-review textarea, textarea.ls-msg-edit').forEach(autosize)
     restoreFocus(f)
     const badge = badgeCount() ? String(badgeCount()) : null
     if (badge !== lastBadge) { lastBadge = badge; tab.setBadge(badge) }
@@ -1031,7 +1033,7 @@ export function setup(ctx: SpindleFrontendContext) {
           <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
           ${sendBtn()}
         </div>
-        <div class="ls-chint"><span>${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ''}` : ''}</span><span>Enter to send · Shift+Enter for a new line</span></div>
+        <div class="ls-chint">${contextRing()}<span class="ls-grow">${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ''}` : ''}</span><span>${esc(sendHint())}</span></div>
       </div></div>
     </div>`
   }
@@ -1070,10 +1072,18 @@ export function setup(ctx: SpindleFrontendContext) {
 
   function msgActions(m: DoodleMessage) {
     if (S.running) return ''
-    return `<div class="ls-msg-actions"><button class="ls-icon xs" data-act="copy-msg" data-id="${m.id}" title="Copy">${I.copy}</button><button class="ls-icon xs" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button></div>`
+    return `<div class="ls-msg-actions">${m.role === 'user' && m.text ? `<button class="ls-icon xs" data-act="msg-edit" data-id="${m.id}" title="Edit and resend">${I.edit}</button>` : ''}<button class="ls-icon xs" data-act="copy-msg" data-id="${m.id}" title="Copy">${I.copy}</button><button class="ls-icon xs" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button></div>`
   }
 
   function userMsg(m: DoodleMessage) {
+    if (S.editingMsg?.id === m.id) {
+      const after = S.session ? S.session.messages.length - 1 - S.session.messages.findIndex(x => x.id === m.id) : 0
+      return `<div class="ls-msg user editing">
+        <textarea class="ls-msg-edit" data-fkey="msg-edit" data-role="msg-edit" rows="3">${esc(S.editingMsg.text)}</textarea>
+        ${after ? `<p class="ls-sub ls-msg-editnote">Doodle answers again from here. The ${after} message${after === 1 ? '' : 's'} after this one go away. Changes she already made to the sheet stay, and you can undo them in History.</p>` : ''}
+        <div class="ls-msg-editbar"><button class="ls-btn small ghost" data-act="msg-edit-cancel">Cancel</button><button class="ls-btn small primary" data-act="msg-edit-save">Save and resend</button></div>
+      </div>`
+    }
     return `<div class="ls-msg user">
       ${m.text ? `<div class="ls-bubble">${esc(m.text)}</div>` : ''}${attChips(m)}
       <div class="ls-msg-foot"><span class="ls-msg-meta">${clockTime(m.ts)}</span>${msgActions(m)}</div>
@@ -1377,6 +1387,72 @@ export function setup(ctx: SpindleFrontendContext) {
     render()
     const ta = root.querySelector('[data-role="composer"]') as HTMLTextAreaElement | null
     if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length) }
+  }
+
+  /** Follows Lumiverse's own "Enter to send" setting, which it keeps per device (desktop and mobile). */
+  function enterSends(): boolean {
+    const mobile = window.matchMedia?.('(pointer: coarse)').matches === true || window.innerWidth <= 600
+    let pref: { desktop: boolean; mobile: boolean } = { desktop: true, mobile: false }
+    try {
+      const prefix = 'lumiverse:device:input-bar-enter-to-send'
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)
+        if (!k || (k !== prefix && !k.startsWith(prefix + ':'))) continue
+        const raw = localStorage.getItem(k)
+        if (raw === 'true' || raw === 'false') { pref = { desktop: raw === 'true', mobile: raw === 'true' }; break }
+        const v = raw ? JSON.parse(raw) : null
+        if (v && typeof v === 'object') { pref = { desktop: v.desktop !== false, mobile: v.mobile === true }; break }
+      }
+    } catch { /* storage blocked: keep Lumiverse's defaults */ }
+    return mobile ? pref.mobile : pref.desktop
+  }
+  const modKey = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl'
+  function sendHint() {
+    const touch = window.matchMedia?.('(pointer: coarse)').matches === true
+    if (enterSends()) return 'Enter to send · Shift+Enter for a new line'
+    return touch ? 'Tap send to send' : `${modKey()}+Enter to send · Enter for a new line`
+  }
+
+  // ---------- context ring ----------
+  function contextUse(): number {
+    const sess = S.session
+    if (!sess) return 0
+    const ctxSize = S.settings?.samplers.contextSize ?? 128000
+    const live = sess.messages.slice(sess.summarizedCount)
+    const last = [...live].reverse().find(m => m.role === 'assistant' && m.usage?.prompt)
+    const est = estTokens(sess.summary || '') + live.reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === 'text' ? estTokens(a.text ?? '') : 1200), 0), 0)
+    return Math.max(0, Math.min(1, Math.max(last?.usage?.prompt ?? 0, est) / ctxSize))
+  }
+  function contextRing() {
+    const sess = S.session
+    const used = contextUse()
+    const left = Math.round((1 - used) * 100)
+    const C = 94.2
+    const cls = used >= 0.84 ? ' at-limit' : used >= 0.6 ? ' near-limit' : ''
+    const auto = S.settings?.autoCompaction !== false
+    const main = S.compacting ? 'Summarizing…' : !sess || used === 0 ? 'Memory fully available.' : `${left}% of Doodle's memory left.`
+    const sub = S.compacting ? 'Folding older messages into a summary.'
+      : sess?.summary ? `Older messages are summarized. ${auto ? 'Summarizes again at 84% used.' : 'Automatic summaries are off.'} Click to summarize now.`
+      : auto ? 'Summarizes automatically at 84% used. Click to summarize now.' : 'Automatic summaries are off. Click to summarize now.'
+    const can = !!sess && !S.running && !S.compacting
+    return `<button class="ls-ring${cls}${S.compacting ? ' busy' : ''}" data-act="ring-compact" ${can ? '' : 'disabled'} aria-label="${esc(main)} ${esc(sub)}">
+      <svg viewBox="0 0 36 36"><circle class="ls-ring-track" cx="18" cy="18" r="15" fill="none" stroke-width="3.2"/><circle class="ls-ring-fill" cx="18" cy="18" r="15" fill="none" stroke-width="3.2" stroke-dasharray="${C} ${C}" stroke-dashoffset="${(C * (1 - used)).toFixed(1)}" transform="rotate(-90 18 18)" stroke-linecap="round"/></svg>
+      <span class="ls-ring-tip"><b>${esc(main)}</b><span>${esc(sub)}</span></span>
+    </button>`
+  }
+
+  function saveMsgEdit() {
+    const e = S.editingMsg
+    const p = S.project
+    if (!e || !p || !S.session || S.running) return
+    const ta = root.querySelector('[data-role="msg-edit"]') as HTMLTextAreaElement | null
+    const text = (ta?.value ?? e.text).trim()
+    if (!text) { toast('The message is empty.', true); return }
+    flushEdits()
+    S.editingMsg = null
+    S.running = true
+    send({ type: 'message_edit', projectId: p.id, sessionId: S.session.id, messageId: e.id, text })
+    render()
   }
 
   function doSend() {
@@ -1875,7 +1951,7 @@ export function setup(ctx: SpindleFrontendContext) {
         S.session = null
         render()
         return
-      case 'compact-now': S.menu = null; if (S.session) send({ type: 'compact_now', id: S.session.id }); render(); return
+      case 'compact-now': S.menu = null; if (S.session && !S.running) { S.compacting = true; send({ type: 'compact_now', id: S.session.id }) } render(); return
       case 'clear-summary': S.menu = null; if (S.session) send({ type: 'session_clear_summary', id: S.session.id }); return
       case 'unpin': if (S.session) send({ type: 'session_pin_chat', id: S.session.id, chatId: null }); return
       case 'open-pin': {
@@ -1948,6 +2024,23 @@ export function setup(ctx: SpindleFrontendContext) {
       case 'reason-toggle': if (S.openReasoning.has(id)) S.openReasoning.delete(id); else S.openReasoning.add(id); renderThreadOnly(); return
       case 'copy-msg': { const m = S.session?.messages.find(x => x.id === id); if (m) await copy(m.text); return }
       case 'msg-delete': if (S.session) send({ type: 'message_delete', sessionId: S.session.id, messageId: id }); return
+      case 'msg-edit': {
+        const m = S.session?.messages.find(x => x.id === id)
+        if (!m || S.running) return
+        S.editingMsg = { id, text: m.text }
+        render()
+        const ta = root.querySelector('[data-role="msg-edit"]') as HTMLTextAreaElement | null
+        if (ta) { autosize(ta); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length) }
+        return
+      }
+      case 'msg-edit-cancel': S.editingMsg = null; render(); return
+      case 'msg-edit-save': saveMsgEdit(); return
+      case 'ring-compact':
+        if (!S.session || S.running || S.compacting) return
+        S.compacting = true
+        send({ type: 'compact_now', id: S.session.id })
+        render()
+        return
     }
   })
 
@@ -1988,6 +2081,7 @@ export function setup(ctx: SpindleFrontendContext) {
     }
     const role = el.dataset.role
     if (role === 'composer') { S.composer.text = el.value; autosize(el as HTMLTextAreaElement); return }
+    if (role === 'msg-edit') { if (S.editingMsg) S.editingMsg.text = el.value; autosize(el as HTMLTextAreaElement); return }
     if (role === 'proposal-edit') { S.editingProposal.set(el.dataset.id!, el.value); autosize(el as HTMLTextAreaElement); return }
     if (role === 'hsearch') {
       S.hSearch = el.value
@@ -2047,12 +2141,21 @@ export function setup(ctx: SpindleFrontendContext) {
   root.addEventListener('keydown', e => {
     const el = e.target as HTMLElement
     if (el.dataset?.role === 'rename' && e.key === 'Escape') { e.preventDefault(); S.renaming = null; render(); return }
+    if (el.dataset?.role === 'msg-edit' && e.key === 'Escape') { e.preventDefault(); S.editingMsg = null; render(); return }
     if (e.key === 'Escape') {
       if (S.menu) { S.menu = null; render(); return }
       if (S.overlay) { S.overlay = null; render(); return }
       if (S.expanded) { setExpanded(false); return }
     }
-    if (el.dataset?.role === 'composer' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); return }
+    if (el.dataset?.role === 'composer' && e.key === 'Enter' && !e.isComposing) {
+      const mod = e.ctrlKey || e.metaKey
+      if (mod || (!e.shiftKey && !e.altKey && enterSends())) { e.preventDefault(); doSend() }
+      return
+    }
+    if (el.dataset?.role === 'msg-edit') {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); S.editingMsg = null; render(); return }
+      if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && enterSends()))) { e.preventDefault(); saveMsgEdit(); return }
+    }
     if (el.dataset?.role === 'comment-draft' && e.key === 'Enter') { e.preventDefault(); (root.querySelector('[data-act="comment-save"]') as HTMLElement)?.click(); return }
     if (el.dataset?.role === 'comment-reply' && e.key === 'Enter') {
       e.preventDefault()
@@ -2152,6 +2255,8 @@ export function setup(ctx: SpindleFrontendContext) {
         }
         return
       case 'session':
+        S.compacting = false
+        if (S.editingMsg && !msg.session?.messages?.some((x: DoodleMessage) => x.id === S.editingMsg!.id)) S.editingMsg = null
         S.session = msg.session
         S.running = !!msg.running
         render()
@@ -2219,7 +2324,8 @@ export function setup(ctx: SpindleFrontendContext) {
       case 'error':
         toast(msg.message, true)
         if (S.overlay?.kind === 'apply') { S.overlay.busy = false; render() }
-        if (msg.requestType === 'doodle_send') { S.running = false; render() }
+        if (msg.requestType === 'doodle_send' || msg.requestType === 'message_edit') { S.running = false; render() }
+        if (msg.requestType === 'compact_now' && S.compacting) { S.compacting = false; render() }
         return
     }
   })

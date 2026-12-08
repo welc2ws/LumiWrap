@@ -587,15 +587,21 @@ function estimate(messages: LlmMessageDTO[]) {
 
 // ---------- compaction ----------
 
+/** Share of the context window the chat is using, from the last real prompt size when there is one. */
+export function contextUse(session: Session, s: Settings): number {
+  const ctxSize = s.samplers.contextSize ?? 128000
+  const live = session.messages.slice(session.summarizedCount)
+  const last = [...live].reverse().find(m => m.role === 'assistant' && m.usage?.prompt)
+  const est = estTokens(session.summary || '') + live.reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === 'text' ? estTokens(a.text ?? '') : 1200), 0), 0)
+  return Math.max(last?.usage?.prompt ?? 0, est) / ctxSize
+}
+
 export async function compact(userId: string, session: Session, s: Settings, force: boolean, signal: AbortSignal): Promise<boolean> {
-  const keep = 6
+  // a manual summary keeps only the latest exchange; the automatic one keeps a little more
+  const keep = force ? 2 : 6
   const end = session.messages.length - keep
   if (end <= session.summarizedCount) return false
-  if (!force) {
-    const ctxSize = s.samplers.contextSize ?? 128000
-    const est = session.messages.slice(session.summarizedCount).reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === 'text' ? estTokens(a.text ?? '') : 1200), 0), 0)
-    if (est < ctxSize * 0.6) return false
-  }
+  if (!force && contextUse(session, s) < 0.84) return false
   const chunk = session.messages.slice(session.summarizedCount, end)
   const transcript = chunk.map(m => `${m.role === 'user' ? 'User' : 'Doodle'}: ${m.role === 'assistant' ? assistantText(m) : m.text}${m.attachments.length ? ` [attached: ${m.attachments.map(a => a.name).join(', ')}]` : ''}`).join('\n\n')
   const res: any = await spindle.generate.quiet({
