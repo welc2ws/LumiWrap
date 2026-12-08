@@ -132,7 +132,7 @@ var CHARACTER_SECTIONS = [
   { title: "Current status", hint: "Where they are right now, and how they feel about it. Update it when the story moves." },
   { title: "Appearance & vibe", hint: "Height, skin, eyes, hair, face, body type, usual clothes, and the overall vibe people get at first glance." },
   { title: "Anthro features", hint: "Only for non-human bodies. Coat, scales or feathers, ears, tail, muzzle and teeth, hands and feet, build and stance, other features like horns or wings." },
-  { title: "Body & intimate details (NSFW)", hint: "Optional. Chest, hips and rear, genitals, body and pubic hair, usual underwear, marks, scars, piercings, tattoos, scent and skin. Specific and sensory." },
+  { title: "Body & intimate details (NSFW)", hint: "Optional. Chest, hips and rear, genitals, body and pubic hair, usual underwear, marks, scars, piercings, tattoos (and what a partner would notice first), scent and skin, anything else. Specific and sensory." },
   { title: "Presence & body language", hint: "How they carry themselves: posture, how they move, what their hands do, how they take up space." },
   { title: "Backstory", hint: "The events that shaped their present behaviour. It should explain their current personality." },
   { title: "Abilities, skills & weaknesses", hint: "What they can do, and where it costs them or fails. Weaknesses make scenes." },
