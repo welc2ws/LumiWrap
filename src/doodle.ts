@@ -172,7 +172,7 @@ function cardText(p: Project, card: CardDoc, formats: Format[], i: number): stri
     if (!card.sections.length) lines.push('(no sections)')
     card.sections.forEach((s, n) => {
       lines.push(`### ${n}. ${s.title || 'Untitled'} [section:${s.id}:body] (rename via section id ${s.id})`)
-      lines.push(s.body || '(empty)')
+      lines.push(s.body || `(empty${fmt?.sections.find(x => x.title.trim().toLowerCase() === s.title.trim().toLowerCase())?.hint ? `. Covers: ${fmt.sections.find(x => x.title.trim().toLowerCase() === s.title.trim().toLowerCase())!.hint}` : ''})`)
     })
   }
   lines.push('## Card fields')

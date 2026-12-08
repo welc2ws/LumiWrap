@@ -444,7 +444,7 @@ export interface Format {
   doodleNote: string
 }
 
-const CHARACTER_SECTIONS: FormatSection[] = [
+const SHORT_SECTIONS: FormatSection[] = [
   { title: 'Identity', hint: 'Name, age, role, what they are. The facts the story leans on.' },
   { title: 'Appearance', hint: 'What someone notices first, then the details that come up in scenes.' },
   { title: 'Personality', hint: 'How they behave, especially under pressure. Behaviour beats adjectives.' },
@@ -454,11 +454,36 @@ const CHARACTER_SECTIONS: FormatSection[] = [
   { title: 'Notes', hint: 'Anything that does not fit above.' },
 ]
 
+/** The full character builder, section for section. Empty sections are left out of the finished card. */
+const CHARACTER_SECTIONS: FormatSection[] = [
+  { title: 'Identity', hint: 'Full name, aliases, age, race, species, sexual orientation, occupation, and goal (the public one, what they openly work toward).' },
+  { title: 'Current status', hint: 'Where they are right now, and how they feel about it. Update it when the story moves.' },
+  { title: 'Appearance & vibe', hint: 'Height, skin, eyes, hair, face, body type, usual clothes, and the overall vibe people get at first glance.' },
+  { title: 'Anthro features', hint: 'Only for non-human bodies. Coat, scales or feathers, ears, tail, muzzle and teeth, hands and feet, build and stance, other features like horns or wings.' },
+  { title: 'Body & intimate details (NSFW)', hint: 'Optional. Chest, hips and rear, genitals, body and pubic hair, usual underwear, marks, scars, piercings, tattoos, scent and skin. Specific and sensory.' },
+  { title: 'Presence & body language', hint: 'How they carry themselves: posture, how they move, what their hands do, how they take up space.' },
+  { title: 'Backstory', hint: 'The events that shaped their present behaviour. It should explain their current personality.' },
+  { title: 'Abilities, skills & weaknesses', hint: 'What they can do, and where it costs them or fails. Weaknesses make scenes.' },
+  { title: 'Personality tags', hint: 'Short, distinct tags. If two describe the same behaviour, drop one.' },
+  { title: 'Psychology & behavioral triggers', hint: 'One per line: when X happens, they do Y. A condition and an observable behaviour.' },
+  { title: 'Core belief & emotional need', hint: 'Core belief (the assumption behind their choices), protective strategy (what they do because of it), emotional need (what would help, even if they resist it), conditions for change.' },
+  { title: 'What they know & get wrong', hint: 'What they know, and what they wrongly believe. Gives the model a knowledge state to play.' },
+  { title: 'Core contradiction', hint: 'Two things that are both true and pull against each other. A healer who likes to fight.' },
+  { title: 'Intimacy & vulnerability', hint: 'Core dynamic, drawn to, friction points or hard boundaries, kinks and turn-ons (with a reason if you can), turn-offs and hard limits.' },
+  { title: 'Hobbies & interests', hint: 'What they do when no one needs anything from them.' },
+  { title: 'Likes, dislikes & fears', hint: 'Specific beats general. "Hates cold tea" works better than "dislikes bad food".' },
+  { title: 'Quirks', hint: 'Irrational things they do consistently and cannot justify.' },
+  { title: 'Personal goal', hint: 'The private want they would only admit to one person, or to no one.' },
+  { title: 'Relationships', hint: 'Who they are, then the dynamic. Links from the Links tab are added here automatically, so list anyone not on the map.' },
+  { title: 'Voice & example dialogue', hint: 'Tone in a few words, then three to five lines in different moods: flustered, angry, relaxed, lying.' },
+  { title: 'Notes', hint: 'Anything that does not fit the sections above.' },
+]
+
 export const BUILTIN_FORMATS: Format[] = [
   {
     id: 'xml', name: 'Tagged sections', builtin: true, enabled: true, style: 'xml', wrapInName: true,
     sections: CHARACTER_SECTIONS,
-    doodleNote: 'Each section is wrapped in an XML-style tag named after the character and section. Keep section bodies as plain prose or short lists, no nested tags.',
+    doodleNote: 'The full character builder. Each section is wrapped in an XML-style tag named after the character and section. Keep section bodies as plain prose or short labelled lines, no nested tags. Empty sections are left out, so skip what does not apply (Anthro features for humans, NSFW sections for SFW cards).',
   },
   {
     id: 'markdown', name: 'Markdown headers', builtin: true, enabled: true, style: 'markdown', wrapInName: false,
@@ -473,6 +498,11 @@ export const BUILTIN_FORMATS: Format[] = [
       { title: 'Their world', hint: 'History and people, in prose.' },
     ],
     doodleNote: 'Write flowing prose paragraphs. Section titles are only labels for organising and are not printed.',
+  },
+  {
+    id: 'short', name: 'Short sections', builtin: true, enabled: false, style: 'xml', wrapInName: true,
+    sections: SHORT_SECTIONS,
+    doodleNote: 'A compact version of tagged sections with seven sections. Each section is wrapped in an XML-style tag named after the character and section.',
   },
   {
     id: 'brackets', name: 'Bracketed traits', builtin: true, enabled: false, style: 'brackets', wrapInName: false,
@@ -966,7 +996,13 @@ export function compileCard(c: CardDoc, format: Format | undefined, extra: Secti
 
 /** Compiles one card of a project, including its relationship lines when the graph writes into cards. */
 export function compileProjectCard(p: Project, c: CardDoc, formats: Format[]): CompiledCard {
-  return compileCard(c, formats.find(f => f.id === c.formatId), relSectionFor(p, c.id))
+  const fmt = formats.find(f => f.id === c.formatId)
+  const extra = relSectionFor(p, c.id)
+  const own = c.descriptionMode === 'sections' && extra.length ? c.sections.findIndex(s => s.title.trim().toLowerCase() === 'relationships') : -1
+  if (own < 0) return compileCard(c, fmt, extra)
+  // the card already has a Relationships section: put the map's lines first, then what was written by hand
+  const sections = c.sections.map((s, i) => i === own ? { ...s, body: [extra[0].body, s.body.trim()].filter(Boolean).join('\n') } : s)
+  return compileCard({ ...c, sections }, fmt)
 }
 
 export const COMPILED_LABELS: Array<[keyof CompiledCard, string]> = [

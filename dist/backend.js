@@ -118,7 +118,7 @@ function normalizeSettings(raw) {
     tokenBudget: posOrNull(s.tokenBudget)
   };
 }
-var CHARACTER_SECTIONS = [
+var SHORT_SECTIONS = [
   { title: "Identity", hint: "Name, age, role, what they are. The facts the story leans on." },
   { title: "Appearance", hint: "What someone notices first, then the details that come up in scenes." },
   { title: "Personality", hint: "How they behave, especially under pressure. Behaviour beats adjectives." },
@@ -126,6 +126,29 @@ var CHARACTER_SECTIONS = [
   { title: "Relationships", hint: "Who matters to them and what the dynamic is." },
   { title: "Speech", hint: "How they talk: rhythm, words they lean on, what they avoid saying." },
   { title: "Notes", hint: "Anything that does not fit above." }
+];
+var CHARACTER_SECTIONS = [
+  { title: "Identity", hint: "Full name, aliases, age, race, species, sexual orientation, occupation, and goal (the public one, what they openly work toward)." },
+  { title: "Current status", hint: "Where they are right now, and how they feel about it. Update it when the story moves." },
+  { title: "Appearance & vibe", hint: "Height, skin, eyes, hair, face, body type, usual clothes, and the overall vibe people get at first glance." },
+  { title: "Anthro features", hint: "Only for non-human bodies. Coat, scales or feathers, ears, tail, muzzle and teeth, hands and feet, build and stance, other features like horns or wings." },
+  { title: "Body & intimate details (NSFW)", hint: "Optional. Chest, hips and rear, genitals, body and pubic hair, usual underwear, marks, scars, piercings, tattoos, scent and skin. Specific and sensory." },
+  { title: "Presence & body language", hint: "How they carry themselves: posture, how they move, what their hands do, how they take up space." },
+  { title: "Backstory", hint: "The events that shaped their present behaviour. It should explain their current personality." },
+  { title: "Abilities, skills & weaknesses", hint: "What they can do, and where it costs them or fails. Weaknesses make scenes." },
+  { title: "Personality tags", hint: "Short, distinct tags. If two describe the same behaviour, drop one." },
+  { title: "Psychology & behavioral triggers", hint: "One per line: when X happens, they do Y. A condition and an observable behaviour." },
+  { title: "Core belief & emotional need", hint: "Core belief (the assumption behind their choices), protective strategy (what they do because of it), emotional need (what would help, even if they resist it), conditions for change." },
+  { title: "What they know & get wrong", hint: "What they know, and what they wrongly believe. Gives the model a knowledge state to play." },
+  { title: "Core contradiction", hint: "Two things that are both true and pull against each other. A healer who likes to fight." },
+  { title: "Intimacy & vulnerability", hint: "Core dynamic, drawn to, friction points or hard boundaries, kinks and turn-ons (with a reason if you can), turn-offs and hard limits." },
+  { title: "Hobbies & interests", hint: "What they do when no one needs anything from them." },
+  { title: "Likes, dislikes & fears", hint: 'Specific beats general. "Hates cold tea" works better than "dislikes bad food".' },
+  { title: "Quirks", hint: "Irrational things they do consistently and cannot justify." },
+  { title: "Personal goal", hint: "The private want they would only admit to one person, or to no one." },
+  { title: "Relationships", hint: "Who they are, then the dynamic. Links from the Links tab are added here automatically, so list anyone not on the map." },
+  { title: "Voice & example dialogue", hint: "Tone in a few words, then three to five lines in different moods: flustered, angry, relaxed, lying." },
+  { title: "Notes", hint: "Anything that does not fit the sections above." }
 ];
 var BUILTIN_FORMATS = [
   {
@@ -136,7 +159,7 @@ var BUILTIN_FORMATS = [
     style: "xml",
     wrapInName: true,
     sections: CHARACTER_SECTIONS,
-    doodleNote: "Each section is wrapped in an XML-style tag named after the character and section. Keep section bodies as plain prose or short lists, no nested tags."
+    doodleNote: "The full character builder. Each section is wrapped in an XML-style tag named after the character and section. Keep section bodies as plain prose or short labelled lines, no nested tags. Empty sections are left out, so skip what does not apply (Anthro features for humans, NSFW sections for SFW cards)."
   },
   {
     id: "markdown",
@@ -161,6 +184,16 @@ var BUILTIN_FORMATS = [
       { title: "Their world", hint: "History and people, in prose." }
     ],
     doodleNote: "Write flowing prose paragraphs. Section titles are only labels for organising and are not printed."
+  },
+  {
+    id: "short",
+    name: "Short sections",
+    builtin: true,
+    enabled: false,
+    style: "xml",
+    wrapInName: true,
+    sections: SHORT_SECTIONS,
+    doodleNote: "A compact version of tagged sections with seven sections. Each section is wrapped in an XML-style tag named after the character and section."
   },
   {
     id: "brackets",
@@ -725,7 +758,14 @@ function compileCard(c, format, extra = []) {
   };
 }
 function compileProjectCard(p, c, formats) {
-  return compileCard(c, formats.find((f) => f.id === c.formatId), relSectionFor(p, c.id));
+  const fmt = formats.find((f) => f.id === c.formatId);
+  const extra = relSectionFor(p, c.id);
+  const own = c.descriptionMode === "sections" && extra.length ? c.sections.findIndex((s) => s.title.trim().toLowerCase() === "relationships") : -1;
+  if (own < 0)
+    return compileCard(c, fmt, extra);
+  const sections = c.sections.map((s, i) => i === own ? { ...s, body: [extra[0].body, s.body.trim()].filter(Boolean).join(`
+`) } : s);
+  return compileCard({ ...c, sections }, fmt);
 }
 var COMPILED_LABELS = [
   ["name", "Name"],
@@ -1711,7 +1751,7 @@ function cardText(p, card, formats, i) {
       lines.push("(no sections)");
     card.sections.forEach((s, n) => {
       lines.push(`### ${n}. ${s.title || "Untitled"} [section:${s.id}:body] (rename via section id ${s.id})`);
-      lines.push(s.body || "(empty)");
+      lines.push(s.body || `(empty${fmt?.sections.find((x) => x.title.trim().toLowerCase() === s.title.trim().toLowerCase())?.hint ? `. Covers: ${fmt.sections.find((x) => x.title.trim().toLowerCase() === s.title.trim().toLowerCase()).hint}` : ""})`);
     });
   }
   lines.push("## Card fields");

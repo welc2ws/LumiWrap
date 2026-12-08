@@ -143,8 +143,8 @@ select.ls-input{padding:6px 8px}
 .ls-bhead{display:flex;align-items:center;gap:4px;min-height:28px}
 .ls .ls-btitle{flex:1;min-width:0;border:0;background:none;font-size:14.5px;font-weight:650;padding:2px 0;outline:none;color:var(--ls-text)}
 .ls-blabel{flex:1;min-width:0;font-size:12.5px;font-weight:600;color:var(--ls-muted)}
-.ls-btools{display:flex;gap:1px;opacity:0;transition:opacity var(--ls-fast)}
-.ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{opacity:1}
+.ls-btools{display:none;gap:1px;flex:none}
+.ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{display:flex}
 
 /* card strip */
 .ls-cstripwrap{flex:none;display:flex;gap:6px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--ls-border-soft);background:var(--ls-bg)}
@@ -198,7 +198,7 @@ select.ls-input{padding:6px 8px}
 .ls-rlhead b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38%}
 .ls-rarrow{color:var(--ls-primary);font-weight:700}
 .ls-rperson{display:flex;gap:6px;align-items:center;margin:0 0 6px}
-@media (hover:none){.ls-btools{opacity:1}}
+@media (hover:none){.ls-btools{display:flex}}
 .ls-btools .ls-icon{width:26px;height:26px}
 .ls-tok{font-family:var(--ls-mono);font-size:10.5px;color:var(--ls-dim);white-space:nowrap;font-style:normal}
 .ls-hint{color:var(--ls-dim);font-size:12px;margin:0 0 6px}
