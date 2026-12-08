@@ -1,7 +1,7 @@
 // Per-user storage: settings, formats, projects, change history, Doodle sessions, attachments.
 import type { SpindleAPI } from 'lumiverse-spindle-types'
 import {
-  blankCard,
+  upgradeProject,
   mergeFormats,
   normalizeSettings,
   summarizeProject,
@@ -114,19 +114,7 @@ async function writeIndex(userId: string, update: (list: ProjectSummary[]) => Pr
 }
 
 function repairProject(p: Project): Project {
-  p.card = { ...blankCard(), ...(p.card || {}) }
-  if (!Array.isArray(p.card.greetings)) p.card.greetings = []
-  if (!Array.isArray(p.sections)) p.sections = []
-  if (!p.lore) p.lore = { name: '', worldBookId: null, linkToCharacter: true, entries: [] }
-  if (!Array.isArray(p.lore.entries)) p.lore.entries = []
-  if (!Array.isArray(p.comments)) p.comments = []
-  if (!Array.isArray(p.proposals)) p.proposals = []
-  if (!Array.isArray(p.feedback)) p.feedback = []
-  if (!Array.isArray(p.sessionIds)) p.sessionIds = []
-  if (typeof p.rawDescription !== 'string') p.rawDescription = ''
-  if (p.descriptionMode !== 'raw') p.descriptionMode = 'sections'
-  if (typeof p.instructions !== 'string') p.instructions = ''
-  return p
+  return upgradeProject(p, () => uid('x'))
 }
 
 export async function loadProject(userId: string, id: string): Promise<Project | null> {

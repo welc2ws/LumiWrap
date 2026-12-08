@@ -1,5 +1,5 @@
 // Character card files: reading chara/ccv3 PNG metadata and building card JSON, PNG and lorebook exports.
-import { compileCard, splitKeys, type CompiledCard, type Format, type LoreEntry, type Project } from './shared'
+import { blankEntry, cardDisplayName, compileProjectCard, relText, splitKeys, type CardDoc, type CompiledCard, type Format, type LoreEntry, type Project } from './shared'
 
 const PNG_SIG = [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -137,16 +137,25 @@ function stEntry(e: LoreEntry, i: number) {
   }
 }
 
-export function loreBookJson(p: Project) {
-  const entries: Record<string, unknown> = {}
-  p.lore.entries.forEach((e, i) => { entries[String(i)] = stEntry(e, i) })
-  return { name: p.lore.name || `${p.card.name || p.name} lore`, entries }
+/** Lore entries to export, including the relationship graph when it goes to the lorebook. */
+export function exportEntries(p: Project): LoreEntry[] {
+  const list = [...p.lore.entries]
+  if (p.rel.output === 'lore' && p.rel.links.length) {
+    list.push({ ...blankEntry('relationships', 'blank', 'Relationships'), constant: true, content: relText(p) })
+  }
+  return list
 }
 
-export function cardJson(p: Project, format: Format | undefined) {
-  const c = compileCard(p, format)
+export function loreBookJson(p: Project) {
+  const entries: Record<string, unknown> = {}
+  exportEntries(p).forEach((e, i) => { entries[String(i)] = stEntry(e, i) })
+  return { name: p.lore.name || `${p.name} lore`, entries }
+}
+
+export function cardJson(p: Project, card: CardDoc, formats: Format[]) {
+  const c = compileProjectCard(p, card, formats)
   const data: Record<string, unknown> = {
-    name: c.name || p.name,
+    name: c.name || cardDisplayName(card),
     description: c.description,
     personality: c.personality,
     scenario: c.scenario,
@@ -161,10 +170,11 @@ export function cardJson(p: Project, format: Format | undefined) {
     character_version: c.character_version,
     extensions: {},
   }
-  if (p.lore.entries.length) {
+  const loreList = exportEntries(p)
+  if (loreList.length) {
     data.character_book = {
       name: p.lore.name || `${data.name} lore`,
-      entries: p.lore.entries.map((e, i) => ({
+      entries: loreList.map((e, i) => ({
         id: i,
         keys: splitKeys(e.keys),
         secondary_keys: splitKeys(e.secondary),

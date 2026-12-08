@@ -2,6 +2,10 @@
 import type { LlmMessageDTO, LlmMessagePartDTO, SpindleAPI, StreamChunkDTO, ToolCallDTO, ToolSchemaDTO } from 'lumiverse-spindle-types'
 import {
   CARD_TEXT_FIELDS,
+  cardDisplayName,
+  findSection,
+  nodeName,
+  type CardDoc,
   LORE_TEMPLATES,
   estTokens,
   readTarget,
@@ -44,6 +48,8 @@ You help the user write a character card and its lorebook inside LumiSheet. The 
 - New lore entries get specific trigger keywords (the words people would actually say in chat) and content that says what the thing is, why it matters to the character, and what it looks like in a scene.
 - Use ask_user when the choice is between a few clear options. Use plain questions for open ones.
 - Don't ask what the sheet or chat already answers. Read first.
+- A project can hold several character cards that share one lorebook and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person; otherwise put them on the graph with add_person or in the lorebook.
+- Keep the relationship graph up to date. When the user tells you how two people relate, draw it with add_relationship. Labels are short ("older sister", "owes her money"). Use reciprocal for mutual ties, one-way for feelings that may not be returned.
 - You cannot save to the user's library yourself. When the card is ready, call open_apply_review so the user can review and apply it.`
 
 // ---------- tools ----------
@@ -60,17 +66,23 @@ export const TOOLS: ToolSchemaDTO[] = [
   { name: 'edit_field', description: 'Replace the entire text of one target.', parameters: S('', { target: str('Target id, e.g. section:sec_x:body or card:first_mes'), text: str('The new full text'), reason: str('One short line on why') }, ['target', 'text']) },
   { name: 'replace_text', description: 'Replace one exact passage inside a target. Use for small edits.', parameters: S('', { target: str('Target id'), find: str('Exact text to find, copied from the field'), replace: str('Replacement text'), reason: str('One short line on why') }, ['target', 'find', 'replace']) },
   { name: 'append_text', description: 'Add text to the end of a target.', parameters: S('', { target: str('Target id'), text: str('Text to add'), reason: str('One short line on why') }, ['target', 'text']) },
-  { name: 'add_section', description: 'Add a description section.', parameters: S('', { title: str('Section title'), body: str('Section text, can be empty'), after_section_id: str('Insert after this section id. Omit to add at the end, empty string for the start.') }, ['title']) },
+  { name: 'add_section', description: 'Add a description section to a card.', parameters: S('', { card_id: str('Card id from the sheet. Omit for the first card.'), title: str('Section title'), body: str('Section text, can be empty'), after_section_id: str('Insert after this section id. Omit to add at the end, empty string for the start.') }, ['title']) },
   { name: 'rename_section', description: 'Rename a section.', parameters: S('', { section_id: str('Section id'), title: str('New title') }, ['section_id', 'title']) },
   { name: 'move_section', description: 'Move a section to a 0-based position.', parameters: S('', { section_id: str('Section id'), position: numT('New 0-based index') }, ['section_id', 'position']) },
   { name: 'remove_section', description: 'Delete a section. The user may have to approve.', parameters: S('', { section_id: str('Section id'), reason: str('Why') }, ['section_id']) },
-  { name: 'add_greeting', description: 'Add an alternate greeting.', parameters: S('', { text: str('Greeting text') }, ['text']) },
+  { name: 'add_greeting', description: 'Add an alternate greeting to a card.', parameters: S('', { card_id: str('Card id from the sheet. Omit for the first card.'), text: str('Greeting text') }, ['text']) },
   { name: 'remove_greeting', description: 'Delete an alternate greeting. The user may have to approve.', parameters: S('', { greeting_id: str('Greeting id') }, ['greeting_id']) },
   { name: 'add_lore_entry', description: 'Add a lorebook entry.', parameters: S('', { title: str('Entry title'), template: { type: 'string', enum: LORE_TEMPLATES.map(t => t.id), description: 'Starting template' }, keys: str('Comma-separated trigger keywords'), content: str('Entry content'), constant: boolT('Always active instead of keyword-triggered') }, ['title']) },
   { name: 'set_lore_entry_options', description: 'Change activation settings on a lore entry.', parameters: S('', { entry_id: str('Entry id'), constant: boolT('Always active'), disabled: boolT('Disabled'), position: numT('0 before char defs, 1 after, 2 before AN, 3 after AN, 4 at depth, 5 before examples, 6 after examples'), depth: numT('Chat depth when position is 4'), order: numT('Insertion order'), probability: numT('Activation chance 0-100') }, ['entry_id']) },
   { name: 'remove_lore_entry', description: 'Delete a lore entry. The user may have to approve.', parameters: S('', { entry_id: str('Entry id'), reason: str('Why') }, ['entry_id']) },
-  { name: 'set_format', description: 'Switch the description format. Ask the user first unless they asked for it.', parameters: S('', { format_id: str('Format id from the enabled list'), add_missing_sections: boolT('Add the format\'s default sections that are missing') }, ['format_id']) },
-  { name: 'sort_raw_description', description: 'Split the raw description into sections by its existing tags or headers.', parameters: S('', {}) },
+  { name: 'set_format', description: 'Switch a card\'s description format. Ask the user first unless they asked for it.', parameters: S('', { card_id: str('Card id from the sheet. Omit for the first card.'), format_id: str('Format id from the enabled list'), add_missing_sections: boolT('Add the format\'s default sections that are missing') }, ['format_id']) },
+  { name: 'sort_raw_description', description: 'Split a card\'s raw description into sections by its existing tags or headers.', parameters: S('', { card_id: str('Card id from the sheet. Omit for the first card.') }) },
+  { name: 'add_card', description: 'Add another character card to this project, for example a sibling, rival or love interest the user wants as a full card. Fill it in afterwards with edit_field and add_section using its card id.', parameters: S('', { name: str('Character name'), format_id: str('Format id, omit for the default') }, ['name']) },
+  { name: 'add_relationship', description: 'Draw a relationship on the graph between two people. Use card names or ids; anyone who is not a card is added to the graph as an extra person automatically.', parameters: S('', { from: str('Name or id of the first person'), to: str('Name or id of the second person'), label: str('Short label, like "older sister", "owes money to", "rivals"'), reciprocal: boolT('True if it applies both ways (siblings, rivals). False for one-way feelings (has a crush on, fears).') }, ['from', 'to', 'label']) },
+  { name: 'edit_relationship', description: 'Change a relationship label, flip its direction, or make it one-way or two-way.', parameters: S('', { relationship_id: str('Relationship id from the graph'), label: str('New label'), reciprocal: boolT('Two-way or not'), reverse: boolT('Swap who it points from and to') }, ['relationship_id']) },
+  { name: 'remove_relationship', description: 'Delete a relationship from the graph. The user may have to approve.', parameters: S('', { relationship_id: str('Relationship id'), reason: str('Why') }, ['relationship_id']) },
+  { name: 'add_person', description: 'Put someone on the relationship graph who is not a full card (a parent, an ex, a boss). Give them a short note.', parameters: S('', { name: str('Name'), note: str('One line on who they are') }, ['name']) },
+  { name: 'remove_person', description: 'Remove an extra person (not a card) and their relationships from the graph. The user may have to approve.', parameters: S('', { person_id: str('Person id') }, ['person_id']) },
   { name: 'reply_comment', description: 'Reply in a comment thread the user opened.', parameters: S('', { comment_id: str('Comment id'), text: str('Reply') }, ['comment_id', 'text']) },
   { name: 'resolve_comment', description: 'Mark a comment thread as resolved after handling it.', parameters: S('', { comment_id: str('Comment id') }, ['comment_id']) },
   { name: 'ask_user', description: 'Ask the user one or more multiple-choice questions and wait for the answer.', parameters: S('', { questions: { type: 'array', items: { type: 'object', properties: { header: str('Very short label'), question: str('The question'), options: { type: 'array', items: { type: 'string' } }, multi: boolT('Allow several answers') }, required: ['question', 'options'] } } }, ['questions']) },
@@ -79,10 +91,10 @@ export const TOOLS: ToolSchemaDTO[] = [
   { name: 'list_world_books', description: 'List the user\'s lorebooks (world books).', parameters: S('', {}) },
   { name: 'read_world_book', description: 'Read the entries of one lorebook.', parameters: S('', { world_book_id: str('World book id') }, ['world_book_id']) },
   { name: 'read_chat', description: 'Read messages from the pinned roleplay chat, or another chat by id.', parameters: S('', { chat_id: str('Chat id, omit for the pinned chat'), from: numT('First message index, 0-based'), to: numT('Last message index, inclusive') }) },
-  { name: 'open_apply_review', description: 'Open the review screen so the user can apply the card and lorebook to their library.', parameters: S('', { note: str('What to point out to the user') }) },
+  { name: 'open_apply_review', description: 'Open the review screen so the user can apply the cards and lorebook to their library.', parameters: S('', { note: str('What to point out to the user') }) },
 ]
 
-const REMOVALS = new Set(['remove_section', 'remove_greeting', 'remove_lore_entry'])
+const REMOVALS = new Set(['remove_section', 'remove_greeting', 'remove_lore_entry', 'remove_relationship', 'remove_person'])
 
 function globMatch(glob: string, name: string) {
   const rx = new RegExp('^' + glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i')
@@ -146,33 +158,39 @@ function clip(s: string, n: number) {
   return s.length > n ? s.slice(0, n) + `… [${s.length - n} more characters]` : s
 }
 
-export function sheetText(p: Project, formats: Format[]): string {
-  const fmt = formats.find(f => f.id === p.formatId)
+function cardText(p: Project, card: CardDoc, formats: Format[], i: number): string[] {
+  const fmt = formats.find(f => f.id === card.formatId)
   const lines: string[] = []
-  lines.push(`Project: ${p.name}`)
-  lines.push(p.mode === 'edit' && p.characterId ? `Mode: editing the library card "${p.characterName || p.card.name}" (id ${p.characterId})` : 'Mode: making a new card')
-  lines.push(`Format: ${fmt ? `${fmt.name} (${fmt.id}). ${fmt.doodleNote}` : p.formatId}`)
-  lines.push(`Description is written as: ${p.descriptionMode === 'raw' ? 'one raw text [project:raw]' : 'sections'}`)
-  lines.push('')
-  if (p.descriptionMode === 'raw') {
-    lines.push('## Description [project:raw]', p.rawDescription || '(empty)', '')
+  lines.push(`# Card ${i + 1}: ${cardDisplayName(card)} (card id ${card.id})`)
+  lines.push(card.mode === 'edit' && card.characterId ? `Mode: editing the library card "${card.characterName || card.card.name}" (library id ${card.characterId})` : 'Mode: a new card')
+  lines.push(`Format: ${fmt ? `${fmt.name} (${fmt.id}). ${fmt.doodleNote}` : card.formatId}`)
+  lines.push(`Description is written as: ${card.descriptionMode === 'raw' ? `one raw text [raw:${card.id}]` : 'sections'}`)
+  if (card.descriptionMode === 'raw') {
+    lines.push(`## Description [raw:${card.id}]`, card.rawDescription || '(empty)')
   } else {
     lines.push('## Description sections')
-    if (!p.sections.length) lines.push('(no sections)')
-    p.sections.forEach((s, i) => {
-      lines.push(`### ${i}. ${s.title || 'Untitled'} [section:${s.id}:body] (rename via section id ${s.id})`)
+    if (!card.sections.length) lines.push('(no sections)')
+    card.sections.forEach((s, n) => {
+      lines.push(`### ${n}. ${s.title || 'Untitled'} [section:${s.id}:body] (rename via section id ${s.id})`)
       lines.push(s.body || '(empty)')
     })
-    lines.push('')
   }
   lines.push('## Card fields')
   for (const [k, label] of CARD_TEXT_FIELDS) {
-    const v = String((p.card as any)[k] ?? '')
-    lines.push(`### ${label} [card:${k}]`, v || '(empty)')
+    const v = String((card.card as any)[k] ?? '')
+    lines.push(`### ${label} [card:${card.id}:${k}]`, v || '(empty)')
   }
-  p.card.greetings.forEach((g, i) => lines.push(`### Alternate greeting ${i + 1} [greeting:${g.id}]`, g.text || '(empty)'))
+  card.card.greetings.forEach((g, n) => lines.push(`### Alternate greeting ${n + 1} [greeting:${g.id}]`, g.text || '(empty)'))
+  return lines
+}
+
+export function sheetText(p: Project, formats: Format[]): string {
+  const lines: string[] = []
+  lines.push(`Project: ${p.name}`)
+  lines.push(`${p.cards.length} card${p.cards.length === 1 ? '' : 's'}: ${p.cards.map(c => `${cardDisplayName(c)} (${c.id})`).join(', ')}`)
   lines.push('')
-  lines.push(`## Lorebook${p.lore.name ? ` "${p.lore.name}"` : ''} [lorebook:name]`)
+  p.cards.forEach((card, i) => { lines.push(...cardText(p, card, formats, i), '') })
+  lines.push(`# Lorebook${p.lore.name ? ` "${p.lore.name}"` : ''} [lorebook:name] (shared by every card)`)
   if (!p.lore.entries.length) lines.push('(no entries)')
   for (const e of p.lore.entries) {
     lines.push(`### ${e.title || 'Untitled'} (entry id ${e.id}) title [lore:${e.id}:title]`)
@@ -180,16 +198,22 @@ export function sheetText(p: Project, formats: Format[]): string {
     lines.push(`Settings: ${e.constant ? 'always active' : 'keyword-triggered'}${e.disabled ? ', disabled' : ''}, position ${e.position}, order ${e.order}, chance ${e.probability}%`)
     lines.push(`Content [lore:${e.id}:content]:`, e.content || '(empty)')
   }
+  lines.push('', '# Relationship graph')
+  const words = { cards: 'each card gets a Relationships section', lore: 'one always-on lorebook entry', none: 'not exported, planning only' }
+  lines.push(`Exported as: ${words[p.rel.output]}`)
+  if (p.rel.nodes.length) lines.push('Extra people (not cards): ' + p.rel.nodes.map(n => `${n.name} (person id ${n.id})${n.note ? ` - ${n.note}` : ''}`).join('; '))
+  if (!p.rel.links.length) lines.push('(no relationships yet)')
+  for (const l of p.rel.links) lines.push(`- ${nodeName(p, l.from)} ${l.reciprocal ? '↔' : '→'} ${nodeName(p, l.to)}: ${l.label || 'related'} (relationship id ${l.id}, label [rel:${l.id}:label])`)
   const open = p.comments.filter(c => !c.resolved)
   if (open.length) {
-    lines.push('', '## Open comments')
+    lines.push('', '# Open comments')
     for (const c of open) {
       lines.push(`- Comment ${c.id} on ${targetLabel(p, c.target)}${c.quote ? ` about "${clip(c.quote, 200)}"` : ''}:`)
       for (const m of c.thread) lines.push(`  ${m.author === 'you' ? 'User' : 'Doodle'}: ${m.text}`)
     }
   }
   if (p.proposals.length) {
-    lines.push('', '## Your suggestions still waiting for the user')
+    lines.push('', '# Your suggestions still waiting for the user')
     for (const pr of p.proposals) lines.push(`- ${targetLabel(p, pr.target)} [${pr.target}]: ${clip(pr.after, 300)}`)
   }
   return lines.join('\n')
@@ -287,8 +311,10 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
   }
 
   if (REMOVALS.has(call.name) && r.settings.requireChangeApproval) {
-    const what = call.name === 'remove_section' ? `the section "${p.sections.find(x => x.id === s('section_id'))?.title ?? s('section_id')}"`
+    const what = call.name === 'remove_section' ? `the section "${findSection(p, s('section_id'))?.[1].title ?? s('section_id')}"`
       : call.name === 'remove_lore_entry' ? `the lore entry "${p.lore.entries.find(x => x.id === s('entry_id'))?.title ?? s('entry_id')}"`
+      : call.name === 'remove_relationship' ? `the relationship "${(() => { const l = p.rel.links.find(x => x.id === s('relationship_id')); return l ? `${nodeName(p, l.from)} – ${nodeName(p, l.to)}: ${l.label}` : s('relationship_id') })()}"`
+      : call.name === 'remove_person' ? `${p.rel.nodes.find(x => x.id === s('person_id'))?.name ?? 'a person'} from the graph`
       : 'an alternate greeting'
     const ok = await approve(r, call.name, `Doodle wants to delete ${what}.${s('reason') ? ` ${s('reason')}` : ''}`)
     if (!ok) return { result: 'The user said no to deleting it.', event: { name: call.name, summary: `Declined: delete ${what}`, status: 'denied' } }
@@ -323,12 +349,12 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
     }
     case 'add_section': {
       const after = typeof a.after_section_id === 'string' ? a.after_section_id : null
-      const sec = await ops.addSection(opCtx(r), p, s('title'), r.settings.requireChangeApproval ? '' : s('body'), after)
+      const sec = await ops.addSection(opCtx(r), p, s('card_id') || null, s('title'), r.settings.requireChangeApproval ? '' : s('body'), after)
       if (r.settings.requireChangeApproval && s('body')) await ops.propose(opCtx(r), p, `section:${sec.id}:body`, s('body'), 'New section')
       return done(`Added section ${sec.id}.`, `Added section "${sec.title}"`)
     }
     case 'rename_section': {
-      const sec = p.sections.find(x => x.id === s('section_id'))
+      const sec = findSection(p, s('section_id'))?.[1]
       if (!sec) throw new ops.OpError('No section with that id.')
       await ops.setText(opCtx(r), p, `section:${sec.id}:title`, s('title'))
       return done('Renamed.', `Renamed a section to "${s('title')}"`)
@@ -341,7 +367,7 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
       return done('Removed.', `Removed section "${sec.title}"`)
     }
     case 'add_greeting': {
-      const g = await ops.addGreeting(opCtx(r), p, r.settings.requireChangeApproval ? '' : s('text'))
+      const g = await ops.addGreeting(opCtx(r), p, s('card_id') || null, r.settings.requireChangeApproval ? '' : s('text'))
       if (r.settings.requireChangeApproval) await ops.propose(opCtx(r), p, `greeting:${g.id}`, s('text'), 'New greeting')
       return done(`Added greeting ${g.id}.`, 'Added an alternate greeting')
     }
@@ -368,12 +394,47 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
     case 'set_format': {
       const f = r.formats.find(x => x.id === s('format_id') && x.enabled)
       if (!f) throw new ops.OpError('That format is not enabled. Use an id from the enabled list.')
-      await ops.setFormat(opCtx(r), p, f, a.add_missing_sections === true)
+      await ops.setFormat(opCtx(r), p, s('card_id') || null, f, a.add_missing_sections === true)
       return done(`Format is now ${f.name}.`, `Switched format to ${f.name}`)
     }
-    case 'sort_raw_description':
-      await ops.splitRaw(opCtx(r), p)
-      return done(`Sorted into ${p.sections.length} sections. ${p.sections.map(x => `${x.title} (${x.id})`).join(', ')}`, 'Sorted the raw description into sections')
+    case 'sort_raw_description': {
+      const card = ops.needCard(p, s('card_id') || null)
+      await ops.splitRaw(opCtx(r), p, card.id)
+      return done(`Sorted into ${card.sections.length} sections. ${card.sections.map(x => `${x.title} (${x.id})`).join(', ')}`, 'Sorted a raw description into sections')
+    }
+    case 'add_card': {
+      const f = r.formats.find(x => x.id === s('format_id') && x.enabled) ?? r.formats.find(x => x.enabled)
+      const card = await ops.addCard(opCtx(r), p, f, s('name'))
+      r.send({ type: 'focus_card', projectId: p.id, cardId: card.id })
+      return done(`Added card ${card.id} for ${s('name')}. Its sections: ${card.sections.map(x => `${x.title} (${x.id})`).join(', ')}. Name field is [card:${card.id}:name].`, `Added a card for ${s('name')}`)
+    }
+    case 'add_relationship': {
+      const from = await ops.resolveNode(opCtx(r), p, s('from'), true)
+      const to = await ops.resolveNode(opCtx(r), p, s('to'), true)
+      const l = await ops.addLink(opCtx(r), p, from, to, s('label'), a.reciprocal !== false)
+      return done(`Linked (relationship id ${l.id}).`, `Linked ${nodeName(p, from)} ${l.reciprocal ? '↔' : '→'} ${nodeName(p, to)}: ${l.label}`)
+    }
+    case 'edit_relationship': {
+      const id = s('relationship_id')
+      const l = p.rel.links.find(x => x.id === id)
+      if (!l) throw new ops.OpError('No relationship with that id.')
+      if (typeof a.label === 'string') await ops.setText(opCtx(r), p, `rel:${id}:label`, a.label)
+      if (typeof a.reciprocal === 'boolean') await ops.setLinkOpt(opCtx(r), p, id, 'reciprocal', a.reciprocal)
+      if (a.reverse === true) await ops.setLinkOpt(opCtx(r), p, id, 'reverse', true)
+      return done('Updated.', `Updated ${nodeName(p, l.from)} ${l.reciprocal ? '↔' : '→'} ${nodeName(p, l.to)}`)
+    }
+    case 'remove_relationship':
+      await ops.removeLink(opCtx(r), p, s('relationship_id'))
+      return done('Removed.', 'Removed a relationship')
+    case 'add_person': {
+      const id = await ops.resolveNode(opCtx(r), p, s('name'), false).catch(() => '')
+      if (id) return done(`${s('name')} is already on the graph (id ${id}).`, `${s('name')} is already on the graph`)
+      const n = await ops.addNode(opCtx(r), p, s('name'), s('note'))
+      return done(`Added person ${n.id}.`, `Added ${n.name} to the graph`)
+    }
+    case 'remove_person':
+      await ops.removeNode(opCtx(r), p, s('person_id'))
+      return done('Removed.', 'Removed a person from the graph')
     case 'reply_comment': {
       const c = p.comments.find(x => x.id === s('comment_id'))
       if (!c) throw new ops.OpError('No comment with that id.')

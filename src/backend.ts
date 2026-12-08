@@ -7,15 +7,19 @@ import {
   VERSION,
   blankEntry,
   blankProject,
-  compileCard,
+  cardById,
+  cardDisplayName,
   compileMarkdown,
+  compileProjectCard,
   compiledValue,
+  relText,
   splitKeys,
-  summarizeProject,
   uid,
   type Attachment,
+  type CardDoc,
   type CompiledCard,
   type DoodleMessage,
+  type Format,
   type LoreEntry,
   type Project,
 } from './shared'
@@ -48,22 +52,23 @@ const you = (userId: string): ops.OpCtx => ({ userId, author: 'you', sessionId: 
 
 // ---------- loading a library card ----------
 
-function fillFromCard(p: Project, c: CompiledCard & { character_book?: any }, newId: () => string) {
-  p.card.name = c.name
-  p.card.personality = c.personality
-  p.card.scenario = c.scenario
-  p.card.first_mes = c.first_mes
-  p.card.greetings = c.alternate_greetings.map(text => ({ id: newId(), text }))
-  p.card.mes_example = c.mes_example
-  p.card.creator_notes = c.creator_notes
-  p.card.system_prompt = c.system_prompt
-  p.card.post_history_instructions = c.post_history_instructions
-  p.card.tags = c.tags.join(', ')
-  p.card.creator = c.creator
-  p.card.character_version = c.character_version
-  p.rawDescription = c.description
-  p.descriptionMode = 'raw'
-  p.sections = []
+function fillFromCard(card: CardDoc, c: CompiledCard, newId: () => string) {
+  const f = card.card
+  f.name = c.name
+  f.personality = c.personality
+  f.scenario = c.scenario
+  f.first_mes = c.first_mes
+  f.greetings = c.alternate_greetings.map(text => ({ id: newId(), text }))
+  f.mes_example = c.mes_example
+  f.creator_notes = c.creator_notes
+  f.system_prompt = c.system_prompt
+  f.post_history_instructions = c.post_history_instructions
+  f.tags = c.tags.join(', ')
+  f.creator = c.creator
+  f.character_version = c.character_version
+  card.rawDescription = c.description
+  card.descriptionMode = 'raw'
+  card.sections = []
 }
 
 function entryFromRemote(e: any): LoreEntry {
@@ -98,17 +103,23 @@ function entryFromCardBook(e: any): LoreEntry {
   }
 }
 
-async function loadCharacterInto(userId: string, p: Project, characterId: string) {
+/** Loads a library character into a card. With `asNewCard` it becomes an extra card instead of replacing one. */
+async function loadCharacterInto(userId: string, p: Project, cardId: string | null, characterId: string, asNewCard = false) {
   const c = await spindle.characters.get(characterId, userId)
   if (!c) throw new Error('That character is no longer in your library.')
-  await ops.replaceWhole(you(userId), p, 'card', `Loaded "${c.name}" from the library`, () => {
-    fillFromCard(p, normalizeCardPayload(c), () => uid('g'))
-    p.mode = 'edit'
-    p.characterId = c.id
-    p.characterName = c.name
+  let target = cardId
+  if (asNewCard) {
+    const formats = await store.loadFormats(userId)
+    target = (await ops.addCard(you(userId), p, formats.find(f => f.enabled), c.name)).id
+  }
+  await ops.replaceCard(you(userId), p, target, `Loaded "${c.name}" from the library`, card => {
+    fillFromCard(card, normalizeCardPayload(c), () => uid('g'))
+    card.mode = 'edit'
+    card.characterId = c.id
+    card.characterName = c.name
   })
   if (p.name === 'Untitled project') { p.name = c.name; await store.saveProject(userId, p, true) }
-  return c
+  return { character: c, cardId: target }
 }
 
 async function loadWorldBookInto(userId: string, p: Project, worldBookId: string) {
@@ -120,7 +131,7 @@ async function loadWorldBookInto(userId: string, p: Project, worldBookId: string
     all.push(...page.data)
     if (all.length >= page.total || !page.data.length) break
   }
-  await ops.replaceWhole(you(userId), p, 'lore', `Loaded lorebook "${b.name}" (${all.length} entries)`, () => {
+  await ops.replaceLore(you(userId), p, `Loaded lorebook "${b.name}" (${all.length} entries)`, () => {
     p.lore = { name: b.name, worldBookId: b.id, linkToCharacter: p.lore.linkToCharacter, entries: all.map(entryFromRemote) }
   })
 }
@@ -131,11 +142,9 @@ interface ApplyField { key: keyof CompiledCard; label: string; before: string; a
 interface ApplyEntry { id: string; title: string; action: 'create' | 'update' | 'same' }
 interface RemoteOnly { id: string; title: string }
 
-async function applyPreview(userId: string, p: Project) {
-  const formats = await store.loadFormats(userId)
-  const fmt = formats.find(f => f.id === p.formatId)
-  const compiled = compileCard(p, fmt)
-  const lib = p.mode === 'edit' && p.characterId ? await spindle.characters.get(p.characterId, userId) : null
+async function previewCard(userId: string, p: Project, card: CardDoc, formats: Format[]) {
+  const compiled = compileProjectCard(p, card, formats)
+  const lib = card.mode === 'edit' && card.characterId ? await spindle.characters.get(card.characterId, userId) : null
   const libCard = lib ? normalizeCardPayload(lib) : null
   const fields: ApplyField[] = []
   for (const [key, label] of COMPILED_LABELS) {
@@ -144,6 +153,20 @@ async function applyPreview(userId: string, p: Project) {
     if (!libCard && !after.trim()) continue
     fields.push({ key, label, before, after, changed: before !== after, clears: !!before.trim() && !after.trim() })
   }
+  return {
+    cardId: card.id,
+    name: cardDisplayName(card),
+    target: libCard ? { kind: 'update', name: lib!.name, id: lib!.id } : { kind: 'create', name: compiled.name || cardDisplayName(card) },
+    fields,
+    avatar: !!card.avatar,
+    missingCharacter: card.mode === 'edit' && !!card.characterId && !lib,
+  }
+}
+
+async function applyPreview(userId: string, p: Project) {
+  const formats = await store.loadFormats(userId)
+  const cards = []
+  for (const card of p.cards) cards.push(await previewCard(userId, p, card, formats))
   const entries: ApplyEntry[] = []
   const remoteOnly: RemoteOnly[] = []
   let book: { id: string; name: string } | null = null
@@ -164,15 +187,17 @@ async function applyPreview(userId: string, p: Project) {
       r.position === e.position && r.depth === e.depth && r.order_value === e.order && r.probability === e.probability
     entries.push({ id: e.id, title: e.title || 'Untitled entry', action: same ? 'same' : 'update' })
   }
-  const localRemote = new Set(p.lore.entries.map(e => e.remoteId).filter(Boolean))
+  const relOn = p.rel.output === 'lore' && p.rel.links.length > 0
+  if (relOn) {
+    const r = p.rel.loreRemoteId ? remote.get(p.rel.loreRemoteId) : null
+    entries.push({ id: 'rel', title: 'Relationships (from the graph)', action: !r ? 'create' : r.content === relText(p) ? 'same' : 'update' })
+  }
+  const localRemote = new Set([...p.lore.entries.map(e => e.remoteId), p.rel.loreRemoteId].filter(Boolean))
   for (const [id, e] of remote) if (!localRemote.has(id)) remoteOnly.push({ id, title: e.comment || 'Untitled entry' })
   return {
     projectId: p.id,
-    target: libCard ? { kind: 'update', name: lib!.name, id: lib!.id } : { kind: 'create', name: compiled.name || p.name },
-    fields,
-    lore: { book, bookName: p.lore.name || `${compiled.name || p.name} lore`, entries, remoteOnly, link: p.lore.linkToCharacter },
-    avatar: !!p.avatar,
-    missingCharacter: p.mode === 'edit' && !!p.characterId && !lib,
+    cards,
+    lore: { book, bookName: p.lore.name || `${p.name} lore`, entries, remoteOnly, link: p.lore.linkToCharacter },
   }
 }
 
@@ -187,38 +212,50 @@ function entryDto(e: LoreEntry) {
   }
 }
 
-async function applyCommit(userId: string, p: Project, choice: { fields: string[]; lore: boolean; deleteRemote: string[]; avatar: boolean }) {
+interface CardChoice { cardId: string; fields: string[]; avatar: boolean }
+
+async function applyCommit(userId: string, p: Project, choice: { cards: CardChoice[]; lore: boolean; deleteRemote: string[] }) {
   const formats = await store.loadFormats(userId)
-  const fmt = formats.find(f => f.id === p.formatId)
-  const compiled = compileCard(p, fmt)
-  const picked = new Set(choice.fields)
-  const dto: Record<string, unknown> = {}
-  for (const [key] of COMPILED_LABELS) if (picked.has(key)) dto[key] = compiled[key]
-  let character = p.mode === 'edit' && p.characterId ? await spindle.characters.get(p.characterId, userId) : null
   const done: string[] = []
-  if (character) {
-    if (Object.keys(dto).length) {
-      character = await spindle.characters.update(character.id, dto as any, userId)
-      done.push(`updated ${Object.keys(dto).length} field${Object.keys(dto).length === 1 ? '' : 's'}`)
+  const applied: Array<{ id: string; worldBookIds: string[] }> = []
+  for (const ch of choice.cards) {
+    const card = cardById(p, ch.cardId)
+    if (!card) continue
+    const compiled = compileProjectCard(p, card, formats)
+    const picked = new Set(ch.fields)
+    const dto: Record<string, unknown> = {}
+    for (const [key] of COMPILED_LABELS) if (picked.has(key)) dto[key] = compiled[key]
+    let character = card.mode === 'edit' && card.characterId ? await spindle.characters.get(card.characterId, userId) : null
+    const label = cardDisplayName(card)
+    if (character) {
+      if (Object.keys(dto).length) {
+        character = await spindle.characters.update(character.id, dto as any, userId)
+        done.push(`updated ${label} (${Object.keys(dto).length} field${Object.keys(dto).length === 1 ? '' : 's'})`)
+      }
+    } else if (picked.size || ch.avatar) {
+      const name = (dto.name as string) || compiled.name || label
+      character = await spindle.characters.create({ ...(dto as any), name }, userId)
+      done.push(`created "${character.name}"`)
+      card.mode = 'edit'
+      card.characterId = character.id
+      card.characterName = character.name
     }
-  } else if (picked.size || choice.avatar || choice.lore) {
-    const name = (dto.name as string) || compiled.name || p.name
-    character = await spindle.characters.create({ ...(dto as any), name }, userId)
-    done.push(`created "${character.name}"`)
-    p.mode = 'edit'
-    p.characterId = character.id
-    p.characterName = character.name
+    if (character && ch.avatar && card.avatar) {
+      const { bytes, mime } = dataUrlBytes(card.avatar)
+      await spindle.characters.setAvatar(character.id, { data: bytes, mime_type: mime, filename: `avatar.${mime.split('/')[1] || 'png'}` }, userId)
+      done.push(`set ${label}'s avatar`)
+    }
+    if (character) {
+      card.lastApplied = { at: Date.now(), characterId: character.id, worldBookId: p.lore.worldBookId }
+      applied.push({ id: character.id, worldBookIds: character.world_book_ids })
+    }
   }
-  if (character && choice.avatar && p.avatar) {
-    const { bytes, mime } = dataUrlBytes(p.avatar)
-    await spindle.characters.setAvatar(character.id, { data: bytes, mime_type: mime, filename: `avatar.${mime.split('/')[1] || 'png'}` }, userId)
-    done.push('set the avatar')
-  }
-  if (choice.lore && p.lore.entries.length) {
+  const relOn = p.rel.output === 'lore' && p.rel.links.length > 0
+  if (choice.lore && (p.lore.entries.length || relOn)) {
     let bookId = p.lore.worldBookId
     if (bookId && !(await spindle.world_books.get(bookId, userId).catch(() => null))) bookId = null
     if (!bookId) {
-      const b = await spindle.world_books.create({ name: p.lore.name || `${compiled.name || p.name} lore`, description: '' }, userId)
+      const b = await spindle.world_books.create({ name: p.lore.name || `${p.name} lore`, description: '' }, userId)
       bookId = b.id
       p.lore.worldBookId = b.id
       if (!p.lore.name) p.lore.name = b.name
@@ -227,24 +264,30 @@ async function applyCommit(userId: string, p: Project, choice: { fields: string[
       await spindle.world_books.update(bookId, { name: p.lore.name } as any, userId).catch(() => {})
     }
     let made = 0, updated = 0
-    for (const e of p.lore.entries) {
-      if (e.remoteId) {
-        const ok = await spindle.world_books.entries.update(e.remoteId, entryDto(e) as any, userId).then(() => true).catch(() => false)
-        if (ok) { updated++; continue }
+    const sync = async (e: LoreEntry, remoteId: string | null) => {
+      if (remoteId) {
+        const ok = await spindle.world_books.entries.update(remoteId, entryDto(e) as any, userId).then(() => true).catch(() => false)
+        if (ok) { updated++; return remoteId }
       }
-      const created = await spindle.world_books.entries.create(bookId, entryDto(e) as any, userId)
-      e.remoteId = created.id
+      const created = await spindle.world_books.entries.create(bookId!, entryDto(e) as any, userId)
       made++
+      return created.id
     }
+    for (const e of p.lore.entries) e.remoteId = await sync(e, e.remoteId)
+    if (relOn) p.rel.loreRemoteId = await sync({ ...blankEntry('rel', 'blank', 'Relationships'), constant: true, content: relText(p) }, p.rel.loreRemoteId)
     for (const id of choice.deleteRemote) await spindle.world_books.entries.delete(id, userId).catch(() => {})
     if (made || updated) done.push(`${made ? `added ${made} ` : ''}${made && updated ? 'and ' : ''}${updated ? `synced ${updated} ` : ''}lore entr${made + updated === 1 ? 'y' : 'ies'}`)
     if (choice.deleteRemote.length) done.push(`deleted ${choice.deleteRemote.length} old entr${choice.deleteRemote.length === 1 ? 'y' : 'ies'}`)
-    if (character && p.lore.linkToCharacter && !character.world_book_ids.includes(bookId)) {
-      character = await spindle.characters.update(character.id, { world_book_ids: [...character.world_book_ids, bookId] }, userId)
-      done.push('linked the lorebook to the character')
+    if (p.lore.linkToCharacter) {
+      let linked = 0
+      for (const a of applied) {
+        if (a.worldBookIds.includes(bookId)) continue
+        await spindle.characters.update(a.id, { world_book_ids: [...a.worldBookIds, bookId] }, userId)
+        linked++
+      }
+      if (linked) done.push(`attached the lorebook to ${linked} character${linked === 1 ? '' : 's'}`)
     }
   }
-  p.lastApplied = { at: Date.now(), characterId: p.characterId, worldBookId: p.lore.worldBookId }
   await store.saveProject(userId, p, true)
   const summary = done.length ? done.join(', ') : 'nothing to change'
   await store.record(userId, p.id, { author: 'you', kind: 'apply', target: 'project:apply', label: `Applied to library: ${summary}`, before: '', after: '', sessionId: null })
@@ -253,7 +296,7 @@ async function applyCommit(userId: string, p: Project, choice: { fields: string[
 
 // ---------- import files ----------
 
-async function projectFromCardFile(userId: string, name: string, b64: string) {
+async function cardFromFile(name: string, b64: string) {
   const bytes = base64ToBytes(b64)
   let payload: any
   let avatar: string | null = null
@@ -266,19 +309,33 @@ async function projectFromCardFile(userId: string, name: string, b64: string) {
     if (/\.(txt|md)$/i.test(name)) payload = { name: name.replace(/\.(txt|md)$/i, ''), description: text }
     else payload = JSON.parse(text)
   }
-  const card = normalizeCardPayload(payload)
+  return { card: normalizeCardPayload(payload), avatar }
+}
+
+/** Imports a card file as a new project, or as an extra card in an existing one. */
+async function importCardFile(userId: string, name: string, b64: string, intoProjectId: string | null) {
+  const { card, avatar } = await cardFromFile(name, b64)
   const formats = await store.loadFormats(userId)
-  const p = blankProject(uid('p'), card.name, formats.find(f => f.enabled), () => uid('sec'))
-  fillFromCard(p, card, () => uid('g'))
-  p.avatar = avatar
+  const fmt = formats.find(f => f.enabled)
+  let p: Project
+  let doc: CardDoc
+  if (intoProjectId) {
+    p = await needProject(userId, intoProjectId)
+    doc = await ops.addCard(you(userId), p, fmt, card.name)
+  } else {
+    p = blankProject(uid('p'), card.name, fmt, () => uid('sec'))
+    doc = p.cards[0]
+  }
+  fillFromCard(doc, card, () => uid('g'))
+  doc.avatar = avatar
   const book = card.character_book
   if (book && Array.isArray(book.entries)) {
-    p.lore.name = book.name || ''
-    p.lore.entries = book.entries.map(entryFromCardBook)
+    if (!p.lore.name) p.lore.name = book.name || ''
+    p.lore.entries.push(...book.entries.map(entryFromCardBook))
   }
   await store.saveProject(userId, p, true)
   await store.record(userId, p.id, { author: 'you', kind: 'import', target: 'project:file', label: `Imported ${name}`, before: '', after: '', sessionId: null })
-  return p
+  return { p, doc }
 }
 
 function attachmentText(name: string, mime: string, b64: string): string {
@@ -335,8 +392,8 @@ async function handle(msg: any, userId: string) {
       await store.saveProject(userId, p, true)
       await store.record(userId, p.id, { author: 'you', kind: 'add', target: 'project:new', label: 'Started the project', before: '', after: '', sessionId: null })
       if (typeof msg.characterId === 'string' && msg.characterId) {
-        const c = await loadCharacterInto(userId, p, msg.characterId)
-        if (msg.withLore && c.world_book_ids.length) await loadWorldBookInto(userId, p, c.world_book_ids[0]).catch(() => {})
+        const { character } = await loadCharacterInto(userId, p, p.cards[0].id, msg.characterId)
+        if (msg.withLore && character.world_book_ids.length) await loadWorldBookInto(userId, p, character.world_book_ids[0]).catch(() => {})
       }
       await pushLists(userId)
       await pushProject(userId, p)
@@ -351,7 +408,7 @@ async function handle(msg: any, userId: string) {
       copy.sessionIds = []
       copy.defaultSessionId = null
       copy.proposals = []
-      copy.lastApplied = null
+      for (const card of copy.cards) card.lastApplied = null
       await store.saveProject(userId, copy, true)
       await store.record(userId, copy.id, { author: 'you', kind: 'add', target: 'project:new', label: `Copied from "${src.name}"`, before: '', after: '', sessionId: null })
       await pushLists(userId)
@@ -371,10 +428,12 @@ async function handle(msg: any, userId: string) {
       return
     }
     case 'import_card_file': {
-      const p = await projectFromCardFile(userId, String(msg.name || 'card'), String(msg.data || ''))
+      const into = typeof msg.intoProjectId === 'string' && msg.intoProjectId ? msg.intoProjectId : null
+      const { p, doc } = await importCardFile(userId, String(msg.name || 'card'), String(msg.data || ''), into)
       await pushLists(userId)
       await pushProject(userId, p)
-      send(userId, { type: 'toast', text: `Imported "${p.card.name}" as a new project.` })
+      send(userId, { type: 'focus_card', projectId: p.id, cardId: doc.id })
+      send(userId, { type: 'toast', text: into ? `Added "${cardDisplayName(doc)}" as a new card.` : `Imported "${cardDisplayName(doc)}" as a new project.` })
       return
     }
 
@@ -382,7 +441,7 @@ async function handle(msg: any, userId: string) {
     case 'edit_text': {
       const p = await needProject(userId, msg.projectId)
       await ops.setText(you(userId), p, String(msg.target), String(msg.value ?? ''))
-      if (msg.target === 'project:name' || msg.target === 'card:name') await pushLists(userId)
+      if (msg.target === 'project:name' || /^card:[^:]+:name$/.test(String(msg.target))) await pushLists(userId)
       send(userId, { type: 'history', projectId: p.id, history: await store.loadHistory(userId, p.id) })
       return
     }
@@ -391,10 +450,10 @@ async function handle(msg: any, userId: string) {
       const c = you(userId)
       const o = msg.op || {}
       switch (o.kind) {
-        case 'add_section': await ops.addSection(c, p, String(o.title || 'New section'), '', o.afterId ?? null); break
+        case 'add_section': await ops.addSection(c, p, o.cardId ?? null, String(o.title || 'New section'), '', o.afterId ?? null); break
         case 'remove_section': await ops.removeSection(c, p, String(o.id)); break
         case 'move_section': await ops.moveSection(c, p, String(o.id), Number(o.to)); break
-        case 'add_greeting': await ops.addGreeting(c, p, ''); break
+        case 'add_greeting': await ops.addGreeting(c, p, o.cardId ?? null, ''); break
         case 'remove_greeting': await ops.removeGreeting(c, p, String(o.id)); break
         case 'add_entry': await ops.addEntry(c, p, String(o.template || 'blank'), String(o.title || '')); break
         case 'remove_entry': await ops.removeEntry(c, p, String(o.id)); break
@@ -404,23 +463,55 @@ async function handle(msg: any, userId: string) {
         case 'set_format': {
           const f = (await store.loadFormats(userId)).find(x => x.id === o.formatId)
           if (!f) throw new Error('Unknown format.')
-          await ops.setFormat(c, p, f, !!o.addMissing)
+          await ops.setFormat(c, p, o.cardId ?? null, f, !!o.addMissing)
           break
         }
-        case 'description_mode': await ops.setDescriptionMode(c, p, o.mode === 'raw' ? 'raw' : 'sections'); break
-        case 'split_raw': await ops.splitRaw(c, p); break
-        case 'set_avatar': await ops.setAvatar(c, p, typeof o.dataUrl === 'string' && o.dataUrl ? o.dataUrl : null); break
-        case 'load_character': await loadCharacterInto(userId, p, String(o.characterId)); break
+        case 'description_mode': await ops.setDescriptionMode(c, p, o.cardId ?? null, o.mode === 'raw' ? 'raw' : 'sections'); break
+        case 'split_raw': await ops.splitRaw(c, p, o.cardId ?? null); break
+        case 'set_avatar': await ops.setAvatar(c, p, o.cardId ?? null, typeof o.dataUrl === 'string' && o.dataUrl ? o.dataUrl : null); break
+        case 'load_character': {
+          const { cardId } = await loadCharacterInto(userId, p, o.cardId ?? null, String(o.characterId), o.asNewCard === true)
+          if (o.asNewCard && cardId) send(userId, { type: 'focus_card', projectId: p.id, cardId })
+          break
+        }
         case 'load_world_book': await loadWorldBookInto(userId, p, String(o.worldBookId)); break
         case 'unlink_character':
-          await ops.replaceWhole(c, p, 'card', 'Switched to making a new card', () => { p.mode = 'new'; p.characterId = null; p.characterName = '' })
+          await ops.replaceCard(c, p, o.cardId ?? null, 'Switched to making a new card', card => { card.mode = 'new'; card.characterId = null; card.characterName = '' })
           break
         case 'unlink_lorebook':
-          await ops.replaceWhole(c, p, 'lore', 'Detached the lorebook (next apply makes a new one)', () => {
+          await ops.replaceLore(c, p, 'Detached the lorebook (next apply makes a new one)', () => {
             p.lore.worldBookId = null
             for (const e of p.lore.entries) e.remoteId = null
+            p.rel.loreRemoteId = null
           })
           break
+        case 'add_card': {
+          const formats = await store.loadFormats(userId)
+          const card = await ops.addCard(c, p, formats.find(f => f.id === o.formatId && f.enabled) ?? formats.find(f => f.enabled), String(o.name || ''))
+          send(userId, { type: 'focus_card', projectId: p.id, cardId: card.id })
+          break
+        }
+        case 'duplicate_card': {
+          const card = await ops.duplicateCard(c, p, String(o.cardId))
+          send(userId, { type: 'focus_card', projectId: p.id, cardId: card.id })
+          break
+        }
+        case 'remove_card': await ops.removeCard(c, p, String(o.cardId)); break
+        case 'move_card': await ops.moveCard(c, p, String(o.cardId), Number(o.to)); break
+        case 'add_node': await ops.addNode(c, p, String(o.name || ''), String(o.note || '')); break
+        case 'remove_node': await ops.removeNode(c, p, String(o.id)); break
+        case 'add_link': {
+          const from = await ops.resolveNode(c, p, String(o.from || ''), true)
+          const to = await ops.resolveNode(c, p, String(o.to || ''), true)
+          await ops.addLink(c, p, from, to, String(o.label || ''), o.reciprocal !== false)
+          break
+        }
+        case 'remove_link': await ops.removeLink(c, p, String(o.id)); break
+        case 'link_opt': await ops.setLinkOpt(c, p, String(o.id), o.key === 'reverse' ? 'reverse' : 'reciprocal', !!o.value); break
+        case 'rel_output': await ops.setRelOutput(c, p, o.output === 'lore' ? 'lore' : o.output === 'none' ? 'none' : 'cards'); break
+        case 'rel_positions':
+          await ops.setPositions(userId, p, o.pos || {})
+          return
         default: throw new Error(`Unknown edit ${o.kind}`)
       }
       await pushProject(userId, p)
@@ -441,11 +532,9 @@ async function handle(msg: any, userId: string) {
     }
     case 'proposal_keep_all': {
       const p = await needProject(userId, msg.projectId)
-      const scope = msg.scope === 'lore' ? 'lore' : msg.scope === 'sheet' ? 'sheet' : 'all'
-      for (const pr of [...p.proposals]) {
-        const isLore = pr.target.startsWith('lore:')
-        if (scope === 'all' || (scope === 'lore') === isLore) await ops.keepProposal(userId, p, pr.id, null)
-      }
+      const scope = ['lore', 'sheet', 'rel'].includes(msg.scope) ? msg.scope : 'all'
+      const kind = (t: string) => t.startsWith('lore:') ? 'lore' : t.startsWith('rel:') || t.startsWith('node:') ? 'rel' : 'sheet'
+      for (const pr of [...p.proposals]) if (scope === 'all' || kind(pr.target) === scope) await ops.keepProposal(userId, p, pr.id, null)
       await pushProject(userId, p)
       return
     }
@@ -524,10 +613,9 @@ async function handle(msg: any, userId: string) {
     case 'apply_commit': {
       const p = await needProject(userId, msg.projectId)
       const summary = await applyCommit(userId, p, {
-        fields: Array.isArray(msg.fields) ? msg.fields.map(String) : [],
+        cards: Array.isArray(msg.cards) ? msg.cards.map((x: any) => ({ cardId: String(x.cardId), fields: Array.isArray(x.fields) ? x.fields.map(String) : [], avatar: x.avatar === true })) : [],
         lore: msg.lore === true,
         deleteRemote: Array.isArray(msg.deleteRemote) ? msg.deleteRemote.map(String) : [],
-        avatar: msg.avatar === true,
       })
       send(userId, { type: 'applied', projectId: p.id, summary })
       await pushProject(userId, p)
@@ -536,16 +624,18 @@ async function handle(msg: any, userId: string) {
     }
     case 'export': {
       const p = await needProject(userId, msg.projectId)
-      const fmt = (await store.loadFormats(userId)).find(f => f.id === p.formatId)
-      const base = (p.card.name || p.name).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'card'
-      if (msg.kind === 'md') send(userId, { type: 'download', name: `${base}.md`, mime: 'text/markdown', text: compileMarkdown(p, fmt) })
-      else if (msg.kind === 'card_json') send(userId, { type: 'download', name: `${base}.json`, mime: 'application/json', text: JSON.stringify(cardJson(p, fmt), null, 2) })
-      else if (msg.kind === 'lore_json') send(userId, { type: 'download', name: `${base}-lorebook.json`, mime: 'application/json', text: JSON.stringify(loreBookJson(p), null, 2) })
+      const formats = await store.loadFormats(userId)
+      const card = cardById(p, msg.cardId) ?? p.cards[0]
+      const slug = (t: string) => t.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'card'
+      const base = slug(cardDisplayName(card))
+      if (msg.kind === 'md') send(userId, { type: 'download', name: `${slug(p.name)}.md`, mime: 'text/markdown', text: compileMarkdown(p, formats) })
+      else if (msg.kind === 'card_json') send(userId, { type: 'download', name: `${base}.json`, mime: 'application/json', text: JSON.stringify(cardJson(p, card, formats), null, 2) })
+      else if (msg.kind === 'lore_json') send(userId, { type: 'download', name: `${slug(p.lore.name || p.name)}-lorebook.json`, mime: 'application/json', text: JSON.stringify(loreBookJson(p), null, 2) })
       else if (msg.kind === 'card_png') {
-        if (!p.avatar) throw new Error('Add an avatar image first. The PNG card is the avatar with the card data inside.')
-        const { bytes, mime } = dataUrlBytes(p.avatar)
+        if (!card.avatar) throw new Error('Add an avatar image first. The PNG card is the avatar with the card data inside.')
+        const { bytes, mime } = dataUrlBytes(card.avatar)
         if (mime !== 'image/png' || !isPng(bytes)) throw new Error('PNG cards need a PNG avatar. Pick a PNG image as the avatar.')
-        send(userId, { type: 'download', name: `${base}.png`, mime: 'image/png', base64: bytesToBase64(embedCardInPng(bytes, cardJson(p, fmt))) })
+        send(userId, { type: 'download', name: `${base}.png`, mime: 'image/png', base64: bytesToBase64(embedCardInPng(bytes, cardJson(p, card, formats))) })
       } else throw new Error('Unknown export type.')
       return
     }

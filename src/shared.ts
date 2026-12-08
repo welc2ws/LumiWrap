@@ -1,6 +1,6 @@
 // Types and pure helpers shared by the backend and the drawer.
 
-export const VERSION = '0.1.1'
+export const VERSION = '0.2.0'
 
 export type Author = 'you' | 'doodle' | 'system'
 
@@ -80,11 +80,8 @@ export interface Proposal {
   ts: number
 }
 
-export interface Project {
+export interface CardDoc {
   id: string
-  name: string
-  createdAt: number
-  updatedAt: number
   mode: 'new' | 'edit'
   characterId: string | null
   characterName: string
@@ -93,15 +90,48 @@ export interface Project {
   rawDescription: string
   sections: Section[]
   card: CardFields
-  lore: LoreBook
   avatar: string | null
+  lastApplied: AppliedSnapshot | null
+}
+
+export interface RelNode {
+  id: string
+  name: string
+  note: string
+}
+
+export interface RelLink {
+  id: string
+  from: string
+  to: string
+  label: string
+  reciprocal: boolean
+}
+
+export type RelOutput = 'cards' | 'lore' | 'none'
+
+export interface RelGraph {
+  nodes: RelNode[]
+  links: RelLink[]
+  pos: Record<string, { x: number; y: number }>
+  output: RelOutput
+  loreRemoteId: string | null
+}
+
+export interface Project {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  cards: CardDoc[]
+  lore: LoreBook
+  rel: RelGraph
   instructions: string
   sessionIds: string[]
   defaultSessionId: string | null
   comments: Comment[]
   proposals: Proposal[]
   feedback: string[]
-  lastApplied: AppliedSnapshot | null
 }
 
 export interface AppliedSnapshot {
@@ -114,10 +144,10 @@ export interface ProjectSummary {
   id: string
   name: string
   updatedAt: number
-  mode: 'new' | 'edit'
-  characterName: string
-  sectionCount: number
+  cardNames: string[]
+  editingCount: number
   entryCount: number
+  linkCount: number
 }
 
 export type ChangeKind = 'text' | 'add' | 'remove' | 'move' | 'revert' | 'apply' | 'import'
@@ -478,11 +508,15 @@ export function slugTag(s: string) {
   return s.trim().replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'section'
 }
 
-export function compileDescription(p: Project, format: Format | undefined): string {
-  if (p.descriptionMode === 'raw') return p.rawDescription.trim()
+export function compileDescription(p: CardDoc, format: Format | undefined, extra: Section[] = []): string {
+  if (p.descriptionMode === 'raw') {
+    const raw = p.rawDescription.trim()
+    const add = extra.filter(s => s.body.trim()).map(s => `${s.title}:\n${s.body.trim()}`).join('\n\n')
+    return [raw, add].filter(Boolean).join('\n\n')
+  }
   const style = format?.style ?? 'markdown'
   const name = p.card.name.trim()
-  const filled = p.sections.filter(s => s.body.trim())
+  const filled = [...p.sections, ...extra].filter(s => s.body.trim())
   if (!filled.length) return ''
   let parts: string[]
   if (style === 'xml') {
@@ -590,33 +624,95 @@ export function blankCard(): CardFields {
   }
 }
 
+export function blankCardDoc(id: string, format: Format | undefined, newId: () => string, name = ''): CardDoc {
+  const card = blankCard()
+  card.name = name
+  return {
+    id, mode: 'new', characterId: null, characterName: '',
+    formatId: format?.id ?? 'xml',
+    descriptionMode: 'sections', rawDescription: '',
+    sections: (format?.sections ?? CHARACTER_SECTIONS).map(s => ({ id: newId(), title: s.title, body: '' })),
+    card, avatar: null, lastApplied: null,
+  }
+}
+
+export function blankRel(): RelGraph {
+  return { nodes: [], links: [], pos: {}, output: 'cards', loreRemoteId: null }
+}
+
 export function blankProject(id: string, name: string, format: Format | undefined, newId: () => string): Project {
   const now = Date.now()
   return {
     id, name: name || 'Untitled project', createdAt: now, updatedAt: now,
-    mode: 'new', characterId: null, characterName: '',
-    formatId: format?.id ?? 'xml',
-    descriptionMode: 'sections', rawDescription: '',
-    sections: (format?.sections ?? CHARACTER_SECTIONS).map(s => ({ id: newId(), title: s.title, body: '' })),
-    card: blankCard(),
+    cards: [blankCardDoc(newId(), format, newId)],
     lore: { name: '', worldBookId: null, linkToCharacter: true, entries: [] },
-    avatar: null, instructions: '', sessionIds: [], defaultSessionId: null,
-    comments: [], proposals: [], feedback: [], lastApplied: null,
+    rel: blankRel(),
+    instructions: '', sessionIds: [], defaultSessionId: null,
+    comments: [], proposals: [], feedback: [],
   }
+}
+
+/** Upgrades a project saved before multi-card support, and fills any missing fields. */
+export function upgradeProject(raw: any, newId: () => string): Project {
+  const p = raw as Project
+  if (!Array.isArray(raw.cards)) {
+    const c: CardDoc = {
+      id: newId(),
+      mode: raw.mode === 'edit' ? 'edit' : 'new',
+      characterId: raw.characterId ?? null,
+      characterName: raw.characterName ?? '',
+      formatId: raw.formatId ?? 'xml',
+      descriptionMode: raw.descriptionMode === 'raw' ? 'raw' : 'sections',
+      rawDescription: typeof raw.rawDescription === 'string' ? raw.rawDescription : '',
+      sections: Array.isArray(raw.sections) ? raw.sections : [],
+      card: { ...blankCard(), ...(raw.card || {}) },
+      avatar: raw.avatar ?? null,
+      lastApplied: raw.lastApplied ?? null,
+    }
+    p.cards = [c]
+    for (const k of ['mode', 'characterId', 'characterName', 'formatId', 'descriptionMode', 'rawDescription', 'sections', 'card', 'avatar', 'lastApplied']) delete (raw as any)[k]
+  }
+  for (const c of p.cards) {
+    c.card = { ...blankCard(), ...(c.card || {}) }
+    if (!Array.isArray(c.card.greetings)) c.card.greetings = []
+    if (!Array.isArray(c.sections)) c.sections = []
+    if (typeof c.rawDescription !== 'string') c.rawDescription = ''
+    if (c.descriptionMode !== 'raw') c.descriptionMode = 'sections'
+  }
+  if (!p.cards.length) p.cards = [blankCardDoc(newId(), undefined, newId)]
+  if (!p.lore) p.lore = { name: '', worldBookId: null, linkToCharacter: true, entries: [] }
+  if (!Array.isArray(p.lore.entries)) p.lore.entries = []
+  if (!p.rel || typeof p.rel !== 'object') p.rel = blankRel()
+  if (!Array.isArray(p.rel.nodes)) p.rel.nodes = []
+  if (!Array.isArray(p.rel.links)) p.rel.links = []
+  if (!p.rel.pos || typeof p.rel.pos !== 'object') p.rel.pos = {}
+  if (!['cards', 'lore', 'none'].includes(p.rel.output)) p.rel.output = 'cards'
+  if (p.rel.loreRemoteId === undefined) p.rel.loreRemoteId = null
+  for (const k of ['comments', 'proposals', 'feedback', 'sessionIds'] as const) if (!Array.isArray(p[k])) (p as any)[k] = []
+  if (typeof p.instructions !== 'string') p.instructions = ''
+  return p
+}
+
+export function cardDisplayName(c: CardDoc) {
+  return c.card.name.trim() || c.characterName || 'Unnamed card'
 }
 
 export function summarizeProject(p: Project): ProjectSummary {
   return {
-    id: p.id, name: p.name, updatedAt: p.updatedAt, mode: p.mode,
-    characterName: p.card.name || p.characterName,
-    sectionCount: p.sections.filter(s => s.body.trim()).length,
+    id: p.id, name: p.name, updatedAt: p.updatedAt,
+    cardNames: p.cards.map(cardDisplayName),
+    editingCount: p.cards.filter(c => c.mode === 'edit' && c.characterId).length,
     entryCount: p.lore.entries.length,
+    linkCount: p.rel.links.length,
   }
 }
 
 // ---------- targets ----------
-// A target names one editable text in a project: section:<id>:body, card:<field>,
-// greeting:<id>, lore:<id>:<field>, lorebook:name, project:raw, project:instructions.
+// A target names one editable text in a project:
+// section:<id>:body|title, card:<cardId>:<field>, greeting:<id>, raw:<cardId>,
+// lore:<id>:<field>, lorebook:name, rel:<linkId>:label, node:<nodeId>:name,
+// project:instructions, project:name. Older two-part card:<field> and project:raw
+// targets point at the first card.
 
 export const CARD_TEXT_FIELDS: Array<[keyof CardFields, string]> = [
   ['name', 'Name'],
@@ -634,26 +730,67 @@ export const CARD_TEXT_FIELDS: Array<[keyof CardFields, string]> = [
 
 export const LORE_TEXT_FIELDS = ['title', 'keys', 'secondary', 'content'] as const
 
+export function findSection(p: Project, id: string): [CardDoc, Section] | null {
+  for (const c of p.cards) {
+    const s = c.sections.find(x => x.id === id)
+    if (s) return [c, s]
+  }
+  return null
+}
+
+export function findGreeting(p: Project, id: string): [CardDoc, Greeting] | null {
+  for (const c of p.cards) {
+    const g = c.card.greetings.find(x => x.id === id)
+    if (g) return [c, g]
+  }
+  return null
+}
+
+export function cardById(p: Project, id: string | undefined | null): CardDoc | undefined {
+  return id ? p.cards.find(c => c.id === id) : undefined
+}
+
+/** The card a target belongs to, if any. */
+export function cardOfTarget(p: Project, target: string): CardDoc | undefined {
+  const [kind, a, b] = target.split(':')
+  if (kind === 'section') return findSection(p, a)?.[0]
+  if (kind === 'greeting') return findGreeting(p, a)?.[0]
+  if (kind === 'card') return b === undefined ? p.cards[0] : cardById(p, a)
+  if (kind === 'raw') return cardById(p, a)
+  if (kind === 'project' && a === 'raw') return p.cards[0]
+  if (kind === 'out' || kind === 'cardsnap' || kind === 'cardwhole' || kind === 'carddoc' || kind === 'cardavatar') return cardById(p, a)
+  return undefined
+}
+
+function cardField(p: Project, a: string, b: string | undefined): [CardDoc | undefined, string] {
+  return b === undefined ? [p.cards[0], a] : [cardById(p, a), b]
+}
+
 export function readTarget(p: Project, target: string): string | null {
   const [kind, a, b] = target.split(':')
   if (kind === 'section') {
-    const s = p.sections.find(x => x.id === a)
-    if (!s) return null
-    return b === 'title' ? s.title : s.body
+    const hit = findSection(p, a)
+    if (!hit) return null
+    return b === 'title' ? hit[1].title : hit[1].body
   }
   if (kind === 'card') {
-    if (!CARD_TEXT_FIELDS.some(([k]) => k === a)) return null
-    return String((p.card as any)[a] ?? '')
+    const [c, f] = cardField(p, a, b)
+    if (!c || !CARD_TEXT_FIELDS.some(([k]) => k === f)) return null
+    return String((c.card as any)[f] ?? '')
   }
-  if (kind === 'greeting') return p.card.greetings.find(g => g.id === a)?.text ?? null
+  if (kind === 'greeting') return findGreeting(p, a)?.[1].text ?? null
+  if (kind === 'raw') return cardById(p, a)?.rawDescription ?? null
   if (kind === 'lore') {
     const e = p.lore.entries.find(x => x.id === a)
     if (!e || !(LORE_TEXT_FIELDS as readonly string[]).includes(b)) return null
     return (e as any)[b] as string
   }
   if (kind === 'lorebook' && a === 'name') return p.lore.name
+  if (kind === 'rel' && b === 'label') return p.rel.links.find(x => x.id === a)?.label ?? null
+  if (kind === 'node' && b === 'name') return p.rel.nodes.find(x => x.id === a)?.name ?? null
+  if (kind === 'node' && b === 'note') return p.rel.nodes.find(x => x.id === a)?.note ?? null
   if (kind === 'project') {
-    if (a === 'raw') return p.rawDescription
+    if (a === 'raw') return p.cards[0]?.rawDescription ?? null
     if (a === 'instructions') return p.instructions
     if (a === 'name') return p.name
   }
@@ -663,21 +800,28 @@ export function readTarget(p: Project, target: string): string | null {
 export function writeTarget(p: Project, target: string, value: string): boolean {
   const [kind, a, b] = target.split(':')
   if (kind === 'section') {
-    const s = p.sections.find(x => x.id === a)
-    if (!s) return false
-    if (b === 'title') s.title = value
-    else s.body = value
+    const hit = findSection(p, a)
+    if (!hit) return false
+    if (b === 'title') hit[1].title = value
+    else hit[1].body = value
     return true
   }
   if (kind === 'card') {
-    if (!CARD_TEXT_FIELDS.some(([k]) => k === a)) return false
-    ;(p.card as any)[a] = value
+    const [c, f] = cardField(p, a, b)
+    if (!c || !CARD_TEXT_FIELDS.some(([k]) => k === f)) return false
+    ;(c.card as any)[f] = value
     return true
   }
   if (kind === 'greeting') {
-    const g = p.card.greetings.find(x => x.id === a)
-    if (!g) return false
-    g.text = value
+    const hit = findGreeting(p, a)
+    if (!hit) return false
+    hit[1].text = value
+    return true
+  }
+  if (kind === 'raw') {
+    const c = cardById(p, a)
+    if (!c) return false
+    c.rawDescription = value
     return true
   }
   if (kind === 'lore') {
@@ -687,27 +831,54 @@ export function writeTarget(p: Project, target: string, value: string): boolean 
     return true
   }
   if (kind === 'lorebook' && a === 'name') { p.lore.name = value; return true }
+  if (kind === 'rel' && b === 'label') {
+    const l = p.rel.links.find(x => x.id === a)
+    if (!l) return false
+    l.label = value
+    return true
+  }
+  if (kind === 'node' && (b === 'name' || b === 'note')) {
+    const n = p.rel.nodes.find(x => x.id === a)
+    if (!n) return false
+    ;(n as any)[b] = value
+    return true
+  }
   if (kind === 'project') {
-    if (a === 'raw') { p.rawDescription = value; return true }
+    if (a === 'raw' && p.cards[0]) { p.cards[0].rawDescription = value; return true }
     if (a === 'instructions') { p.instructions = value; return true }
     if (a === 'name') { p.name = value || 'Untitled project'; return true }
   }
   return false
 }
 
+export function nodeName(p: Project | null, id: string): string {
+  if (!p) return 'someone'
+  const c = cardById(p, id)
+  if (c) return cardDisplayName(c)
+  return p.rel.nodes.find(n => n.id === id)?.name || 'someone'
+}
+
 export function targetLabel(p: Project | null, target: string): string {
   const [kind, a, b] = target.split(':')
+  const multi = !!p && p.cards.length > 1
+  const owner = p ? cardOfTarget(p, target) : undefined
+  const pre = multi && owner ? `${cardDisplayName(owner)}: ` : ''
   if (kind === 'section') {
-    const s = p?.sections.find(x => x.id === a)
-    const name = s ? s.title || 'Untitled section' : 'Removed section'
-    if (b === 'title') return `${name} (title)`
-    return b ? name : `Section: ${name}`
+    const hit = p ? findSection(p, a) : null
+    const name = hit ? hit[1].title || 'Untitled section' : 'Removed section'
+    if (b === 'title') return `${pre}${name} (title)`
+    return b ? pre + name : `${pre}Section: ${name}`
   }
-  if (kind === 'card') return CARD_TEXT_FIELDS.find(([k]) => k === a)?.[1] ?? a
+  if (kind === 'card') {
+    const f = b === undefined ? a : b
+    return pre + (CARD_TEXT_FIELDS.find(([k]) => k === f)?.[1] ?? f)
+  }
   if (kind === 'greeting') {
-    const i = p?.card.greetings.findIndex(g => g.id === a) ?? -1
-    return i >= 0 ? `Alternate greeting ${i + 1}` : 'Alternate greeting'
+    const hit = p ? findGreeting(p, a) : null
+    const i = hit ? hit[0].card.greetings.indexOf(hit[1]) : -1
+    return pre + (i >= 0 ? `Alternate greeting ${i + 1}` : 'Alternate greeting')
   }
+  if (kind === 'raw') return `${pre}Description (raw)`
   if (kind === 'lore') {
     const e = p?.lore.entries.find(x => x.id === a)
     const name = e ? e.title || 'Untitled entry' : 'Removed entry'
@@ -716,14 +887,44 @@ export function targetLabel(p: Project | null, target: string): string {
     return f ? `${name} (${f})` : name
   }
   if (kind === 'lorebook') return 'Lorebook name'
-  if (kind === 'project') return a === 'raw' ? 'Description (raw)' : a === 'instructions' ? 'Project instructions' : a === 'name' ? 'Project name' : a === 'format' ? 'Format' : a === 'avatar' ? 'Avatar' : a === 'mode' ? 'Mode' : 'Project'
+  if (kind === 'rel') {
+    const l = p?.rel.links.find(x => x.id === a)
+    return l ? `Relationship ${nodeName(p, l.from)} ${l.reciprocal ? '↔' : '→'} ${nodeName(p, l.to)}` : 'Relationship'
+  }
+  if (kind === 'node') return `Person: ${p?.rel.nodes.find(x => x.id === a)?.name || 'removed'}`
+  if (kind === 'project') return a === 'raw' ? `${pre}Description (raw)` : a === 'instructions' ? 'Project instructions' : a === 'name' ? 'Project name' : 'Project'
   if (kind === 'lorefield') return 'Lore entry setting'
   if (kind === 'out') {
     if (a === 'lore') return 'Lorebook (output)'
-    const l = COMPILED_LABELS.find(([k]) => k === a)?.[1]
-    return l ? `${l} (output)` : 'Output'
+    if (a === 'rel') return 'Relationships (output)'
+    const c = p ? cardById(p, a) : undefined
+    const l = COMPILED_LABELS.find(([k]) => k === b)?.[1]
+    return `${c && multi ? cardDisplayName(c) + ': ' : ''}${l ?? 'Output'} (output)`
   }
   return target
+}
+
+// ---------- relationships ----------
+
+/** Lines a card would carry about its own relationships. One-way links show only on the "from" side. */
+export function relLinesFor(p: Project, cardId: string): string[] {
+  const out: string[] = []
+  for (const l of p.rel.links) {
+    const label = l.label.trim() || 'related'
+    if (l.from === cardId) out.push(`${nodeName(p, l.to)}: ${label}`)
+    else if (l.to === cardId && l.reciprocal) out.push(`${nodeName(p, l.from)}: ${label}`)
+  }
+  return out
+}
+
+export function relText(p: Project): string {
+  return p.rel.links.map(l => `${nodeName(p, l.from)} ${l.reciprocal ? '↔' : '→'} ${nodeName(p, l.to)}: ${l.label.trim() || 'related'}`).join('\n')
+}
+
+export function relSectionFor(p: Project, cardId: string): Section[] {
+  if (p.rel.output !== 'cards') return []
+  const lines = relLinesFor(p, cardId)
+  return lines.length ? [{ id: 'rel', title: 'Relationships', body: lines.map(l => `- ${l}`).join('\n') }] : []
 }
 
 // ---------- compile ----------
@@ -744,23 +945,28 @@ export interface CompiledCard {
   character_version: string
 }
 
-export function compileCard(p: Project, format: Format | undefined): CompiledCard {
-  const c = p.card
+export function compileCard(c: CardDoc, format: Format | undefined, extra: Section[] = []): CompiledCard {
+  const f = c.card
   return {
-    name: c.name.trim(),
-    description: compileDescription(p, format),
-    personality: c.personality.trim(),
-    scenario: c.scenario.trim(),
-    first_mes: c.first_mes.trim(),
-    alternate_greetings: c.greetings.map(g => g.text.trim()).filter(Boolean),
-    mes_example: c.mes_example.trim(),
-    creator_notes: c.creator_notes.trim(),
-    system_prompt: c.system_prompt.trim(),
-    post_history_instructions: c.post_history_instructions.trim(),
-    tags: splitKeys(c.tags),
-    creator: c.creator.trim(),
-    character_version: c.character_version.trim(),
+    name: f.name.trim(),
+    description: compileDescription(c, format, extra),
+    personality: f.personality.trim(),
+    scenario: f.scenario.trim(),
+    first_mes: f.first_mes.trim(),
+    alternate_greetings: f.greetings.map(g => g.text.trim()).filter(Boolean),
+    mes_example: f.mes_example.trim(),
+    creator_notes: f.creator_notes.trim(),
+    system_prompt: f.system_prompt.trim(),
+    post_history_instructions: f.post_history_instructions.trim(),
+    tags: splitKeys(f.tags),
+    creator: f.creator.trim(),
+    character_version: f.character_version.trim(),
   }
+}
+
+/** Compiles one card of a project, including its relationship lines when the graph writes into cards. */
+export function compileProjectCard(p: Project, c: CardDoc, formats: Format[]): CompiledCard {
+  return compileCard(c, formats.find(f => f.id === c.formatId), relSectionFor(p, c.id))
 }
 
 export const COMPILED_LABELS: Array<[keyof CompiledCard, string]> = [
@@ -784,14 +990,18 @@ export function compiledValue(c: CompiledCard, k: keyof CompiledCard): string {
   return Array.isArray(v) ? (k === 'tags' ? v.join(', ') : v.join('\n\n---\n\n')) : v
 }
 
-export function compileMarkdown(p: Project, format: Format | undefined): string {
-  const c = compileCard(p, format)
-  const out: string[] = [`# ${c.name || p.name}`]
-  for (const [k, label] of COMPILED_LABELS) {
-    if (k === 'name') continue
-    const v = compiledValue(c, k)
-    if (v.trim()) out.push(`## ${label}\n\n${v}`)
+export function compileMarkdown(p: Project, formats: Format[]): string {
+  const out: string[] = [`# ${p.name}`]
+  for (const card of p.cards) {
+    const c = compileProjectCard(p, card, formats)
+    out.push(`## ${c.name || cardDisplayName(card)}`)
+    for (const [k, label] of COMPILED_LABELS) {
+      if (k === 'name') continue
+      const v = compiledValue(c, k)
+      if (v.trim()) out.push(`### ${label}\n\n${v}`)
+    }
   }
+  if (p.rel.links.length) out.push(`## Relationships\n\n${relText(p)}`)
   if (p.lore.entries.length) {
     out.push(`## Lorebook${p.lore.name ? `: ${p.lore.name}` : ''}`)
     for (const e of p.lore.entries) {
@@ -832,15 +1042,15 @@ export function suggestChip(p: Project, target: string, budget: number | null): 
     if (e && !trimmed && !e.constant) return { label: 'Suggest keywords', draft: `Suggest trigger keywords for the "${e.title || 'untitled'}" lore entry.`, quiet: true }
     return null
   }
-  if (kind === 'card' && field === undefined && target === 'card:first_mes' && !trimmed) {
+  if (kind === 'card' && field === 'first_mes' && !trimmed) {
     return { label: 'Write a greeting', draft: 'Draft a first message for this character.', quiet: true }
   }
   if (!trimmed) {
-    if (kind === 'section' || kind === 'lore' || target === 'card:scenario') return { label: 'Draft with Doodle', draft: `Draft the ${label} part.`, quiet: true }
+    if (kind === 'section' || kind === 'lore' || (kind === 'card' && field === 'scenario')) return { label: 'Draft with Doodle', draft: `Draft the ${label} part.`, quiet: true }
     return null
   }
-  if (target === 'project:raw' && (/^#{1,4}\s/m.test(trimmed) || /<[A-Za-z0-9_]+>/.test(trimmed))) {
-    return { label: 'Sort into sections', draft: 'Sort the raw description into sections for the current format. Keep the wording.' }
+  if (kind === 'raw' && (/^#{1,4}\s/m.test(trimmed) || /<[A-Za-z0-9_]+>/.test(trimmed))) {
+    return { label: 'Sort into sections', draft: `Sort the raw description of ${label.split(':')[0] || 'this card'} into sections for its format. Keep the wording.` }
   }
   const t = estTokens(trimmed)
   const limit = budget ? Math.max(150, Math.round(budget / 4)) : 450

@@ -1,6 +1,6 @@
 // @bun
 // src/shared.ts
-var VERSION = "0.1.1";
+var VERSION = "0.2.0";
 var SAMPLER_DEFS = [
   { key: "temperature", label: "Temperature", wire: "temperature", type: "float", min: 0, max: 2, step: 0.01, hint: 1 },
   { key: "maxTokens", label: "Max response", wire: "max_tokens", type: "int", min: 1, max: 128000, step: 1, hint: 8192 },
@@ -199,12 +199,20 @@ function mergeFormats(stored) {
 function slugTag(s) {
   return s.trim().replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase() || "section";
 }
-function compileDescription(p, format) {
-  if (p.descriptionMode === "raw")
-    return p.rawDescription.trim();
+function compileDescription(p, format, extra = []) {
+  if (p.descriptionMode === "raw") {
+    const raw = p.rawDescription.trim();
+    const add = extra.filter((s) => s.body.trim()).map((s) => `${s.title}:
+${s.body.trim()}`).join(`
+
+`);
+    return [raw, add].filter(Boolean).join(`
+
+`);
+  }
   const style = format?.style ?? "markdown";
   const name = p.card.name.trim();
-  const filled = p.sections.filter((s) => s.body.trim());
+  const filled = [...p.sections, ...extra].filter((s) => s.body.trim());
   if (!filled.length)
     return "";
   let parts;
@@ -338,13 +346,11 @@ function blankCard() {
     character_version: ""
   };
 }
-function blankProject(id, name, format, newId) {
-  const now = Date.now();
+function blankCardDoc(id, format, newId, name = "") {
+  const card = blankCard();
+  card.name = name;
   return {
     id,
-    name: name || "Untitled project",
-    createdAt: now,
-    updatedAt: now,
     mode: "new",
     characterId: null,
     characterName: "",
@@ -352,27 +358,100 @@ function blankProject(id, name, format, newId) {
     descriptionMode: "sections",
     rawDescription: "",
     sections: (format?.sections ?? CHARACTER_SECTIONS).map((s) => ({ id: newId(), title: s.title, body: "" })),
-    card: blankCard(),
-    lore: { name: "", worldBookId: null, linkToCharacter: true, entries: [] },
+    card,
     avatar: null,
+    lastApplied: null
+  };
+}
+function blankRel() {
+  return { nodes: [], links: [], pos: {}, output: "cards", loreRemoteId: null };
+}
+function blankProject(id, name, format, newId) {
+  const now = Date.now();
+  return {
+    id,
+    name: name || "Untitled project",
+    createdAt: now,
+    updatedAt: now,
+    cards: [blankCardDoc(newId(), format, newId)],
+    lore: { name: "", worldBookId: null, linkToCharacter: true, entries: [] },
+    rel: blankRel(),
     instructions: "",
     sessionIds: [],
     defaultSessionId: null,
     comments: [],
     proposals: [],
-    feedback: [],
-    lastApplied: null
+    feedback: []
   };
+}
+function upgradeProject(raw, newId) {
+  const p = raw;
+  if (!Array.isArray(raw.cards)) {
+    const c = {
+      id: newId(),
+      mode: raw.mode === "edit" ? "edit" : "new",
+      characterId: raw.characterId ?? null,
+      characterName: raw.characterName ?? "",
+      formatId: raw.formatId ?? "xml",
+      descriptionMode: raw.descriptionMode === "raw" ? "raw" : "sections",
+      rawDescription: typeof raw.rawDescription === "string" ? raw.rawDescription : "",
+      sections: Array.isArray(raw.sections) ? raw.sections : [],
+      card: { ...blankCard(), ...raw.card || {} },
+      avatar: raw.avatar ?? null,
+      lastApplied: raw.lastApplied ?? null
+    };
+    p.cards = [c];
+    for (const k of ["mode", "characterId", "characterName", "formatId", "descriptionMode", "rawDescription", "sections", "card", "avatar", "lastApplied"])
+      delete raw[k];
+  }
+  for (const c of p.cards) {
+    c.card = { ...blankCard(), ...c.card || {} };
+    if (!Array.isArray(c.card.greetings))
+      c.card.greetings = [];
+    if (!Array.isArray(c.sections))
+      c.sections = [];
+    if (typeof c.rawDescription !== "string")
+      c.rawDescription = "";
+    if (c.descriptionMode !== "raw")
+      c.descriptionMode = "sections";
+  }
+  if (!p.cards.length)
+    p.cards = [blankCardDoc(newId(), undefined, newId)];
+  if (!p.lore)
+    p.lore = { name: "", worldBookId: null, linkToCharacter: true, entries: [] };
+  if (!Array.isArray(p.lore.entries))
+    p.lore.entries = [];
+  if (!p.rel || typeof p.rel !== "object")
+    p.rel = blankRel();
+  if (!Array.isArray(p.rel.nodes))
+    p.rel.nodes = [];
+  if (!Array.isArray(p.rel.links))
+    p.rel.links = [];
+  if (!p.rel.pos || typeof p.rel.pos !== "object")
+    p.rel.pos = {};
+  if (!["cards", "lore", "none"].includes(p.rel.output))
+    p.rel.output = "cards";
+  if (p.rel.loreRemoteId === undefined)
+    p.rel.loreRemoteId = null;
+  for (const k of ["comments", "proposals", "feedback", "sessionIds"])
+    if (!Array.isArray(p[k]))
+      p[k] = [];
+  if (typeof p.instructions !== "string")
+    p.instructions = "";
+  return p;
+}
+function cardDisplayName(c) {
+  return c.card.name.trim() || c.characterName || "Unnamed card";
 }
 function summarizeProject(p) {
   return {
     id: p.id,
     name: p.name,
     updatedAt: p.updatedAt,
-    mode: p.mode,
-    characterName: p.card.name || p.characterName,
-    sectionCount: p.sections.filter((s) => s.body.trim()).length,
-    entryCount: p.lore.entries.length
+    cardNames: p.cards.map(cardDisplayName),
+    editingCount: p.cards.filter((c) => c.mode === "edit" && c.characterId).length,
+    entryCount: p.lore.entries.length,
+    linkCount: p.rel.links.length
   };
 }
 var CARD_TEXT_FIELDS = [
@@ -389,21 +468,62 @@ var CARD_TEXT_FIELDS = [
   ["character_version", "Version"]
 ];
 var LORE_TEXT_FIELDS = ["title", "keys", "secondary", "content"];
+function findSection(p, id) {
+  for (const c of p.cards) {
+    const s = c.sections.find((x) => x.id === id);
+    if (s)
+      return [c, s];
+  }
+  return null;
+}
+function findGreeting(p, id) {
+  for (const c of p.cards) {
+    const g = c.card.greetings.find((x) => x.id === id);
+    if (g)
+      return [c, g];
+  }
+  return null;
+}
+function cardById(p, id) {
+  return id ? p.cards.find((c) => c.id === id) : undefined;
+}
+function cardOfTarget(p, target) {
+  const [kind, a, b] = target.split(":");
+  if (kind === "section")
+    return findSection(p, a)?.[0];
+  if (kind === "greeting")
+    return findGreeting(p, a)?.[0];
+  if (kind === "card")
+    return b === undefined ? p.cards[0] : cardById(p, a);
+  if (kind === "raw")
+    return cardById(p, a);
+  if (kind === "project" && a === "raw")
+    return p.cards[0];
+  if (kind === "out" || kind === "cardsnap" || kind === "cardwhole" || kind === "carddoc" || kind === "cardavatar")
+    return cardById(p, a);
+  return;
+}
+function cardField(p, a, b) {
+  return b === undefined ? [p.cards[0], a] : [cardById(p, a), b];
+}
 function readTarget(p, target) {
   const [kind, a, b] = target.split(":");
   if (kind === "section") {
-    const s = p.sections.find((x) => x.id === a);
-    if (!s)
+    const hit = findSection(p, a);
+    if (!hit)
       return null;
-    return b === "title" ? s.title : s.body;
+    return b === "title" ? hit[1].title : hit[1].body;
   }
   if (kind === "card") {
-    if (!CARD_TEXT_FIELDS.some(([k]) => k === a))
+    const [c, f] = cardField(p, a, b);
+    if (!c || !CARD_TEXT_FIELDS.some(([k]) => k === f))
       return null;
-    return String(p.card[a] ?? "");
+    return String(c.card[f] ?? "");
   }
   if (kind === "greeting")
-    return p.card.greetings.find((g) => g.id === a)?.text ?? null;
+    return findGreeting(p, a)?.[1].text ?? null;
+  if (kind === "raw")
+    return cardById(p, a)?.rawDescription ?? null;
   if (kind === "lore") {
     const e = p.lore.entries.find((x) => x.id === a);
     if (!e || !LORE_TEXT_FIELDS.includes(b))
@@ -412,9 +532,15 @@ function readTarget(p, target) {
   }
   if (kind === "lorebook" && a === "name")
     return p.lore.name;
+  if (kind === "rel" && b === "label")
+    return p.rel.links.find((x) => x.id === a)?.label ?? null;
+  if (kind === "node" && b === "name")
+    return p.rel.nodes.find((x) => x.id === a)?.name ?? null;
+  if (kind === "node" && b === "note")
+    return p.rel.nodes.find((x) => x.id === a)?.note ?? null;
   if (kind === "project") {
     if (a === "raw")
-      return p.rawDescription;
+      return p.cards[0]?.rawDescription ?? null;
     if (a === "instructions")
       return p.instructions;
     if (a === "name")
@@ -425,26 +551,34 @@ function readTarget(p, target) {
 function writeTarget(p, target, value) {
   const [kind, a, b] = target.split(":");
   if (kind === "section") {
-    const s = p.sections.find((x) => x.id === a);
-    if (!s)
+    const hit = findSection(p, a);
+    if (!hit)
       return false;
     if (b === "title")
-      s.title = value;
+      hit[1].title = value;
     else
-      s.body = value;
+      hit[1].body = value;
     return true;
   }
   if (kind === "card") {
-    if (!CARD_TEXT_FIELDS.some(([k]) => k === a))
+    const [c, f] = cardField(p, a, b);
+    if (!c || !CARD_TEXT_FIELDS.some(([k]) => k === f))
       return false;
-    p.card[a] = value;
+    c.card[f] = value;
     return true;
   }
   if (kind === "greeting") {
-    const g = p.card.greetings.find((x) => x.id === a);
-    if (!g)
+    const hit = findGreeting(p, a);
+    if (!hit)
       return false;
-    g.text = value;
+    hit[1].text = value;
+    return true;
+  }
+  if (kind === "raw") {
+    const c = cardById(p, a);
+    if (!c)
+      return false;
+    c.rawDescription = value;
     return true;
   }
   if (kind === "lore") {
@@ -458,9 +592,23 @@ function writeTarget(p, target, value) {
     p.lore.name = value;
     return true;
   }
+  if (kind === "rel" && b === "label") {
+    const l = p.rel.links.find((x) => x.id === a);
+    if (!l)
+      return false;
+    l.label = value;
+    return true;
+  }
+  if (kind === "node" && (b === "name" || b === "note")) {
+    const n = p.rel.nodes.find((x) => x.id === a);
+    if (!n)
+      return false;
+    n[b] = value;
+    return true;
+  }
   if (kind === "project") {
-    if (a === "raw") {
-      p.rawDescription = value;
+    if (a === "raw" && p.cards[0]) {
+      p.cards[0].rawDescription = value;
       return true;
     }
     if (a === "instructions") {
@@ -474,21 +622,37 @@ function writeTarget(p, target, value) {
   }
   return false;
 }
+function nodeName(p, id) {
+  if (!p)
+    return "someone";
+  const c = cardById(p, id);
+  if (c)
+    return cardDisplayName(c);
+  return p.rel.nodes.find((n) => n.id === id)?.name || "someone";
+}
 function targetLabel(p, target) {
   const [kind, a, b] = target.split(":");
+  const multi = !!p && p.cards.length > 1;
+  const owner = p ? cardOfTarget(p, target) : undefined;
+  const pre = multi && owner ? `${cardDisplayName(owner)}: ` : "";
   if (kind === "section") {
-    const s = p?.sections.find((x) => x.id === a);
-    const name = s ? s.title || "Untitled section" : "Removed section";
+    const hit = p ? findSection(p, a) : null;
+    const name = hit ? hit[1].title || "Untitled section" : "Removed section";
     if (b === "title")
-      return `${name} (title)`;
-    return b ? name : `Section: ${name}`;
+      return `${pre}${name} (title)`;
+    return b ? pre + name : `${pre}Section: ${name}`;
   }
-  if (kind === "card")
-    return CARD_TEXT_FIELDS.find(([k]) => k === a)?.[1] ?? a;
+  if (kind === "card") {
+    const f = b === undefined ? a : b;
+    return pre + (CARD_TEXT_FIELDS.find(([k]) => k === f)?.[1] ?? f);
+  }
   if (kind === "greeting") {
-    const i = p?.card.greetings.findIndex((g) => g.id === a) ?? -1;
-    return i >= 0 ? `Alternate greeting ${i + 1}` : "Alternate greeting";
+    const hit = p ? findGreeting(p, a) : null;
+    const i = hit ? hit[0].card.greetings.indexOf(hit[1]) : -1;
+    return pre + (i >= 0 ? `Alternate greeting ${i + 1}` : "Alternate greeting");
   }
+  if (kind === "raw")
+    return `${pre}Description (raw)`;
   if (kind === "lore") {
     const e = p?.lore.entries.find((x) => x.id === a);
     const name = e ? e.title || "Untitled entry" : "Removed entry";
@@ -499,35 +663,69 @@ function targetLabel(p, target) {
   }
   if (kind === "lorebook")
     return "Lorebook name";
+  if (kind === "rel") {
+    const l = p?.rel.links.find((x) => x.id === a);
+    return l ? `Relationship ${nodeName(p, l.from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, l.to)}` : "Relationship";
+  }
+  if (kind === "node")
+    return `Person: ${p?.rel.nodes.find((x) => x.id === a)?.name || "removed"}`;
   if (kind === "project")
-    return a === "raw" ? "Description (raw)" : a === "instructions" ? "Project instructions" : a === "name" ? "Project name" : a === "format" ? "Format" : a === "avatar" ? "Avatar" : a === "mode" ? "Mode" : "Project";
+    return a === "raw" ? `${pre}Description (raw)` : a === "instructions" ? "Project instructions" : a === "name" ? "Project name" : "Project";
   if (kind === "lorefield")
     return "Lore entry setting";
   if (kind === "out") {
     if (a === "lore")
       return "Lorebook (output)";
-    const l = COMPILED_LABELS.find(([k]) => k === a)?.[1];
-    return l ? `${l} (output)` : "Output";
+    if (a === "rel")
+      return "Relationships (output)";
+    const c = p ? cardById(p, a) : undefined;
+    const l = COMPILED_LABELS.find(([k]) => k === b)?.[1];
+    return `${c && multi ? cardDisplayName(c) + ": " : ""}${l ?? "Output"} (output)`;
   }
   return target;
 }
-function compileCard(p, format) {
-  const c = p.card;
+function relLinesFor(p, cardId) {
+  const out = [];
+  for (const l of p.rel.links) {
+    const label = l.label.trim() || "related";
+    if (l.from === cardId)
+      out.push(`${nodeName(p, l.to)}: ${label}`);
+    else if (l.to === cardId && l.reciprocal)
+      out.push(`${nodeName(p, l.from)}: ${label}`);
+  }
+  return out;
+}
+function relText(p) {
+  return p.rel.links.map((l) => `${nodeName(p, l.from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, l.to)}: ${l.label.trim() || "related"}`).join(`
+`);
+}
+function relSectionFor(p, cardId) {
+  if (p.rel.output !== "cards")
+    return [];
+  const lines = relLinesFor(p, cardId);
+  return lines.length ? [{ id: "rel", title: "Relationships", body: lines.map((l) => `- ${l}`).join(`
+`) }] : [];
+}
+function compileCard(c, format, extra = []) {
+  const f = c.card;
   return {
-    name: c.name.trim(),
-    description: compileDescription(p, format),
-    personality: c.personality.trim(),
-    scenario: c.scenario.trim(),
-    first_mes: c.first_mes.trim(),
-    alternate_greetings: c.greetings.map((g) => g.text.trim()).filter(Boolean),
-    mes_example: c.mes_example.trim(),
-    creator_notes: c.creator_notes.trim(),
-    system_prompt: c.system_prompt.trim(),
-    post_history_instructions: c.post_history_instructions.trim(),
-    tags: splitKeys(c.tags),
-    creator: c.creator.trim(),
-    character_version: c.character_version.trim()
+    name: f.name.trim(),
+    description: compileDescription(c, format, extra),
+    personality: f.personality.trim(),
+    scenario: f.scenario.trim(),
+    first_mes: f.first_mes.trim(),
+    alternate_greetings: f.greetings.map((g) => g.text.trim()).filter(Boolean),
+    mes_example: f.mes_example.trim(),
+    creator_notes: f.creator_notes.trim(),
+    system_prompt: f.system_prompt.trim(),
+    post_history_instructions: f.post_history_instructions.trim(),
+    tags: splitKeys(f.tags),
+    creator: f.creator.trim(),
+    character_version: f.character_version.trim()
   };
+}
+function compileProjectCard(p, c, formats) {
+  return compileCard(c, formats.find((f) => f.id === c.formatId), relSectionFor(p, c.id));
 }
 var COMPILED_LABELS = [
   ["name", "Name"],
@@ -552,18 +750,25 @@ function compiledValue(c, k) {
 
 `) : v;
 }
-function compileMarkdown(p, format) {
-  const c = compileCard(p, format);
-  const out = [`# ${c.name || p.name}`];
-  for (const [k, label] of COMPILED_LABELS) {
-    if (k === "name")
-      continue;
-    const v = compiledValue(c, k);
-    if (v.trim())
-      out.push(`## ${label}
+function compileMarkdown(p, formats) {
+  const out = [`# ${p.name}`];
+  for (const card of p.cards) {
+    const c = compileProjectCard(p, card, formats);
+    out.push(`## ${c.name || cardDisplayName(card)}`);
+    for (const [k, label] of COMPILED_LABELS) {
+      if (k === "name")
+        continue;
+      const v = compiledValue(c, k);
+      if (v.trim())
+        out.push(`### ${label}
 
 ${v}`);
+    }
   }
+  if (p.rel.links.length)
+    out.push(`## Relationships
+
+${relText(p)}`);
   if (p.lore.entries.length) {
     out.push(`## Lorebook${p.lore.name ? `: ${p.lore.name}` : ""}`);
     for (const e of p.lore.entries) {
@@ -658,30 +863,7 @@ async function writeIndex(userId, update) {
   await set(P.projectIndex, update(list), userId);
 }
 function repairProject(p) {
-  p.card = { ...blankCard(), ...p.card || {} };
-  if (!Array.isArray(p.card.greetings))
-    p.card.greetings = [];
-  if (!Array.isArray(p.sections))
-    p.sections = [];
-  if (!p.lore)
-    p.lore = { name: "", worldBookId: null, linkToCharacter: true, entries: [] };
-  if (!Array.isArray(p.lore.entries))
-    p.lore.entries = [];
-  if (!Array.isArray(p.comments))
-    p.comments = [];
-  if (!Array.isArray(p.proposals))
-    p.proposals = [];
-  if (!Array.isArray(p.feedback))
-    p.feedback = [];
-  if (!Array.isArray(p.sessionIds))
-    p.sessionIds = [];
-  if (typeof p.rawDescription !== "string")
-    p.rawDescription = "";
-  if (p.descriptionMode !== "raw")
-    p.descriptionMode = "sections";
-  if (typeof p.instructions !== "string")
-    p.instructions = "";
-  return p;
+  return upgradeProject(p, () => uid("x"));
 }
 async function loadProject(userId, id) {
   const c = cache(userId);
@@ -836,76 +1018,146 @@ class OpError extends Error {
 function touch(c, p, immediate = false) {
   return saveProject(c.userId, p, immediate || c.author !== "you");
 }
+var rec = (c, p, r) => record(c.userId, p.id, { ...r, author: c.author, sessionId: c.sessionId });
+function needCard(p, cardId) {
+  const card = cardId ? cardById(p, cardId) : p.cards[0];
+  if (!card)
+    throw new OpError("No card with that id. Check the card ids in the sheet.");
+  return card;
+}
 async function setText(c, p, target, value, label) {
   const before = readTarget(p, target);
   if (before === null)
     throw new OpError(`Nothing at ${target}.`);
   if (before === value)
     return null;
-  if (target === "card:name" && (p.name === "Untitled project" || p.name === before))
-    p.name = value.trim() || "Untitled project";
+  const [kind, a, b] = target.split(":");
+  if (kind === "card" && (b === "name" || b === undefined && a === "name") && p.cards[0] && (b === undefined || p.cards[0].id === a)) {
+    if (p.name === "Untitled project" || p.name === before)
+      p.name = value.trim() || "Untitled project";
+  }
   writeTarget(p, target, value);
   await touch(c, p);
-  return record(c.userId, p.id, { author: c.author, kind: "text", target, label: label ?? `Edited ${targetLabel(p, target)}`, before, after: value, sessionId: c.sessionId });
+  return rec(c, p, { kind: "text", target, label: label ?? `Edited ${targetLabel(p, target)}`, before, after: value });
 }
-async function addSection(c, p, title, body, afterId) {
+async function addCard(c, p, format, name) {
+  const card = blankCardDoc(uid("card"), format, () => uid("sec"), name);
+  p.cards.push(card);
+  await touch(c, p, true);
+  await rec(c, p, { kind: "add", target: `carddoc:${card.id}`, label: `Added the card "${name || "Unnamed card"}"`, before: "", after: JSON.stringify(card), index: p.cards.length - 1 });
+  return card;
+}
+async function duplicateCard(c, p, cardId) {
+  const src = needCard(p, cardId);
+  const copy = JSON.parse(JSON.stringify(src));
+  copy.id = uid("card");
+  copy.mode = "new";
+  copy.characterId = null;
+  copy.characterName = "";
+  copy.lastApplied = null;
+  copy.card.name = src.card.name ? `${src.card.name} copy` : "";
+  copy.sections = copy.sections.map((s) => ({ ...s, id: uid("sec") }));
+  copy.card.greetings = copy.card.greetings.map((g) => ({ ...g, id: uid("g") }));
+  const index = p.cards.indexOf(src) + 1;
+  p.cards.splice(index, 0, copy);
+  await touch(c, p, true);
+  await rec(c, p, { kind: "add", target: `carddoc:${copy.id}`, label: `Copied the card "${cardDisplayName(src)}"`, before: "", after: JSON.stringify(copy), index });
+  return copy;
+}
+async function removeCard(c, p, cardId) {
+  if (p.cards.length <= 1)
+    throw new OpError("A project needs at least one card.");
+  const index = p.cards.findIndex((x) => x.id === cardId);
+  if (index < 0)
+    throw new OpError("No card with that id.");
+  const [card] = p.cards.splice(index, 1);
+  const links = p.rel.links.filter((l) => l.from === cardId || l.to === cardId);
+  p.rel.links = p.rel.links.filter((l) => !links.includes(l));
+  const pos = p.rel.pos[cardId];
+  delete p.rel.pos[cardId];
+  const ids = [...card.sections.map((s) => `section:${s.id}`), ...card.card.greetings.map((g) => `greeting:${g.id}`), `card:${cardId}`, `raw:${cardId}`];
+  p.proposals = p.proposals.filter((pr) => !ids.some((i) => pr.target.startsWith(i)));
+  await touch(c, p, true);
+  await rec(c, p, { kind: "remove", target: `carddoc:${cardId}`, label: `Removed the card "${cardDisplayName(card)}"`, before: JSON.stringify({ card, links, pos }), after: "", index });
+}
+async function moveCard(c, p, cardId, toIndex) {
+  const from = p.cards.findIndex((x) => x.id === cardId);
+  if (from < 0)
+    throw new OpError("No card with that id.");
+  const to = Math.max(0, Math.min(p.cards.length - 1, toIndex));
+  if (from === to)
+    return;
+  const [card] = p.cards.splice(from, 1);
+  p.cards.splice(to, 0, card);
+  await touch(c, p);
+  await rec(c, p, { kind: "move", target: `carddoc:${cardId}`, label: `Moved the card "${cardDisplayName(card)}"`, before: String(from), after: String(to) });
+}
+async function addSection(c, p, cardId, title, body, afterId) {
+  const card = needCard(p, cardId);
   const s = { id: uid("sec"), title: title.trim() || "New section", body };
-  let index = p.sections.length;
+  let index = card.sections.length;
   if (afterId === "")
     index = 0;
   else if (afterId) {
-    const i = p.sections.findIndex((x) => x.id === afterId);
+    const i = card.sections.findIndex((x) => x.id === afterId);
     if (i >= 0)
       index = i + 1;
   }
-  p.sections.splice(index, 0, s);
+  card.sections.splice(index, 0, s);
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "add", target: `section:${s.id}`, label: `Added section "${s.title}"`, before: "", after: JSON.stringify(s), sessionId: c.sessionId, index });
+  await rec(c, p, { kind: "add", target: `section:${s.id}`, label: `Added section "${s.title}"${p.cards.length > 1 ? ` to ${cardDisplayName(card)}` : ""}`, before: "", after: JSON.stringify({ cardId: card.id, item: s }), index });
   return s;
 }
 async function removeSection(c, p, id) {
-  const index = p.sections.findIndex((x) => x.id === id);
-  if (index < 0)
+  const hit = findSection(p, id);
+  if (!hit)
     throw new OpError("No section with that id.");
-  const [s] = p.sections.splice(index, 1);
+  const [card, s] = hit;
+  const index = card.sections.indexOf(s);
+  card.sections.splice(index, 1);
   p.proposals = p.proposals.filter((x) => !x.target.startsWith(`section:${id}:`));
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "remove", target: `section:${id}`, label: `Removed section "${s.title}"`, before: JSON.stringify(s), after: "", sessionId: c.sessionId, index });
+  await rec(c, p, { kind: "remove", target: `section:${id}`, label: `Removed section "${s.title}"${p.cards.length > 1 ? ` from ${cardDisplayName(card)}` : ""}`, before: JSON.stringify({ cardId: card.id, item: s }), after: "", index });
   return s;
 }
 async function moveSection(c, p, id, toIndex) {
-  const from = p.sections.findIndex((x) => x.id === id);
-  if (from < 0)
+  const hit = findSection(p, id);
+  if (!hit)
     throw new OpError("No section with that id.");
-  const to = Math.max(0, Math.min(p.sections.length - 1, toIndex));
+  const [card, s] = hit;
+  const from = card.sections.indexOf(s);
+  const to = Math.max(0, Math.min(card.sections.length - 1, toIndex));
   if (from === to)
     return;
-  const [s] = p.sections.splice(from, 1);
-  p.sections.splice(to, 0, s);
+  card.sections.splice(from, 1);
+  card.sections.splice(to, 0, s);
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "move", target: `section:${id}`, label: `Moved section "${s.title}"`, before: String(from), after: String(to), sessionId: c.sessionId });
+  await rec(c, p, { kind: "move", target: `section:${id}`, label: `Moved section "${s.title}"`, before: String(from), after: String(to) });
 }
-async function addGreeting(c, p, text) {
+async function addGreeting(c, p, cardId, text) {
+  const card = needCard(p, cardId);
   const g = { id: uid("g"), text };
-  p.card.greetings.push(g);
+  card.card.greetings.push(g);
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "add", target: `greeting:${g.id}`, label: `Added alternate greeting ${p.card.greetings.length}`, before: "", after: JSON.stringify(g), sessionId: c.sessionId, index: p.card.greetings.length - 1 });
+  await rec(c, p, { kind: "add", target: `greeting:${g.id}`, label: `Added alternate greeting ${card.card.greetings.length}${p.cards.length > 1 ? ` to ${cardDisplayName(card)}` : ""}`, before: "", after: JSON.stringify({ cardId: card.id, item: g }), index: card.card.greetings.length - 1 });
   return g;
 }
 async function removeGreeting(c, p, id) {
-  const index = p.card.greetings.findIndex((x) => x.id === id);
-  if (index < 0)
+  const hit = findGreeting(p, id);
+  if (!hit)
     throw new OpError("No greeting with that id.");
-  const [g] = p.card.greetings.splice(index, 1);
+  const [card, g] = hit;
+  const index = card.card.greetings.indexOf(g);
+  card.card.greetings.splice(index, 1);
   p.proposals = p.proposals.filter((x) => x.target !== `greeting:${id}`);
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "remove", target: `greeting:${id}`, label: `Removed alternate greeting ${index + 1}`, before: JSON.stringify(g), after: "", sessionId: c.sessionId, index });
+  await rec(c, p, { kind: "remove", target: `greeting:${id}`, label: `Removed alternate greeting ${index + 1}${p.cards.length > 1 ? ` from ${cardDisplayName(card)}` : ""}`, before: JSON.stringify({ cardId: card.id, item: g }), after: "", index });
 }
 async function addEntry(c, p, template, title, extra) {
   const e = { ...blankEntry(uid("lore"), template, title), ...extra || {} };
   p.lore.entries.push(e);
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "add", target: `lore:${e.id}`, label: `Added lore entry "${e.title || "Untitled"}"`, before: "", after: JSON.stringify(e), sessionId: c.sessionId, index: p.lore.entries.length - 1 });
+  await rec(c, p, { kind: "add", target: `lore:${e.id}`, label: `Added lore entry "${e.title || "Untitled"}"`, before: "", after: JSON.stringify(e), index: p.lore.entries.length - 1 });
   return e;
 }
 async function removeEntry(c, p, id) {
@@ -915,7 +1167,7 @@ async function removeEntry(c, p, id) {
   const [e] = p.lore.entries.splice(index, 1);
   p.proposals = p.proposals.filter((x) => !x.target.startsWith(`lore:${id}:`));
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "remove", target: `lore:${id}`, label: `Removed lore entry "${e.title || "Untitled"}"`, before: JSON.stringify(e), after: "", sessionId: c.sessionId, index });
+  await rec(c, p, { kind: "remove", target: `lore:${id}`, label: `Removed lore entry "${e.title || "Untitled"}"`, before: JSON.stringify(e), after: "", index });
 }
 async function moveEntry(c, p, id, toIndex) {
   const from = p.lore.entries.findIndex((x) => x.id === id);
@@ -927,7 +1179,7 @@ async function moveEntry(c, p, id, toIndex) {
   const [e] = p.lore.entries.splice(from, 1);
   p.lore.entries.splice(to, 0, e);
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "move", target: `lore:${id}`, label: `Moved lore entry "${e.title || "Untitled"}"`, before: String(from), after: String(to), sessionId: c.sessionId });
+  await rec(c, p, { kind: "move", target: `lore:${id}`, label: `Moved lore entry "${e.title || "Untitled"}"`, before: String(from), after: String(to) });
 }
 var ENTRY_OPTS = {
   constant: "bool",
@@ -955,7 +1207,7 @@ async function setEntryOpt(c, p, id, key, value) {
     return;
   e[key] = v;
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "text", target: `lorefield:${id}:${key}`, label: `${e.title || "Untitled entry"}: ${key}`, before: JSON.stringify(before), after: JSON.stringify(v), sessionId: c.sessionId });
+  await rec(c, p, { kind: "text", target: `lorefield:${id}:${key}`, label: `${e.title || "Untitled entry"}: ${key}`, before: JSON.stringify(before), after: JSON.stringify(v) });
 }
 async function setLoreOpt(c, p, key, value) {
   const before = p.lore[key];
@@ -964,61 +1216,159 @@ async function setLoreOpt(c, p, key, value) {
     return;
   p.lore[key] = v;
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "text", target: `lorebook:${key}`, label: key === "linkToCharacter" ? "Link lorebook to character" : "Target lorebook", before: JSON.stringify(before), after: JSON.stringify(v), sessionId: c.sessionId });
+  await rec(c, p, { kind: "text", target: `lorebook:${key}`, label: key === "linkToCharacter" ? "Attach lorebook to the characters" : "Target lorebook", before: JSON.stringify(before), after: JSON.stringify(v) });
 }
-function snapshotOf(p) {
-  return JSON.stringify({ sections: p.sections, rawDescription: p.rawDescription, descriptionMode: p.descriptionMode, formatId: p.formatId });
+async function resolveNode(c, p, ref, create) {
+  const r = ref.trim();
+  if (!r)
+    throw new OpError("Give a name or id.");
+  if (cardById(p, r) || p.rel.nodes.some((n) => n.id === r))
+    return r;
+  const low = r.toLowerCase();
+  const card = p.cards.find((x) => cardDisplayName(x).toLowerCase() === low || x.card.name.trim().toLowerCase() === low);
+  if (card)
+    return card.id;
+  const node = p.rel.nodes.find((n) => n.name.trim().toLowerCase() === low);
+  if (node)
+    return node.id;
+  if (!create)
+    throw new OpError(`No one called "${r}" is on the graph.`);
+  return (await addNode(c, p, r, "")).id;
 }
-async function snapshotChange(c, p, label, mutate) {
-  const before = snapshotOf(p);
+async function addNode(c, p, name, note) {
+  const n = { id: uid("node"), name: name.trim() || "Someone", note };
+  p.rel.nodes.push(n);
+  await touch(c, p);
+  await rec(c, p, { kind: "add", target: `node:${n.id}`, label: `Added ${n.name} to the relationship graph`, before: "", after: JSON.stringify(n), index: p.rel.nodes.length - 1 });
+  return n;
+}
+async function removeNode(c, p, id) {
+  const index = p.rel.nodes.findIndex((n) => n.id === id);
+  if (index < 0)
+    throw new OpError("No person with that id on the graph.");
+  const [n] = p.rel.nodes.splice(index, 1);
+  const links = p.rel.links.filter((l) => l.from === id || l.to === id);
+  p.rel.links = p.rel.links.filter((l) => !links.includes(l));
+  const pos = p.rel.pos[id];
+  delete p.rel.pos[id];
+  await touch(c, p);
+  await rec(c, p, { kind: "remove", target: `node:${id}`, label: `Removed ${n.name} from the relationship graph`, before: JSON.stringify({ item: n, links, pos }), after: "", index });
+}
+async function addLink(c, p, from, to, label, reciprocal) {
+  if (from === to)
+    throw new OpError("A relationship needs two different people.");
+  const dup = p.rel.links.find((l) => (l.from === from && l.to === to || l.reciprocal && reciprocal && l.from === to && l.to === from) && l.label.trim().toLowerCase() === label.trim().toLowerCase());
+  if (dup)
+    return dup;
+  const l = { id: uid("rel"), from, to, label: label.trim(), reciprocal };
+  p.rel.links.push(l);
+  await touch(c, p);
+  await rec(c, p, { kind: "add", target: `rel:${l.id}`, label: `Linked ${nodeName(p, from)} ${reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, to)}: ${l.label || "related"}`, before: "", after: JSON.stringify(l), index: p.rel.links.length - 1 });
+  return l;
+}
+async function removeLink(c, p, id) {
+  const index = p.rel.links.findIndex((l) => l.id === id);
+  if (index < 0)
+    throw new OpError("No relationship with that id.");
+  const [l] = p.rel.links.splice(index, 1);
+  p.proposals = p.proposals.filter((x) => !x.target.startsWith(`rel:${id}:`));
+  await touch(c, p);
+  await rec(c, p, { kind: "remove", target: `rel:${id}`, label: `Removed ${nodeName(p, l.from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, l.to)}: ${l.label || "related"}`, before: JSON.stringify(l), after: "", index });
+}
+async function setLinkOpt(c, p, id, key, value) {
+  const l = p.rel.links.find((x) => x.id === id);
+  if (!l)
+    throw new OpError("No relationship with that id.");
+  const before = JSON.stringify(l);
+  if (key === "reverse") {
+    const f = l.from;
+    l.from = l.to;
+    l.to = f;
+  } else if (l.reciprocal === value)
+    return;
+  else
+    l.reciprocal = value;
+  await touch(c, p);
+  await rec(c, p, { kind: "text", target: `relfield:${id}`, label: `${key === "reverse" ? "Reversed" : value ? "Made two-way" : "Made one-way"}: ${nodeName(p, l.from)} and ${nodeName(p, l.to)}`, before, after: JSON.stringify(l) });
+}
+async function setRelOutput(c, p, output) {
+  const before = p.rel.output;
+  if (before === output)
+    return;
+  p.rel.output = output;
+  await touch(c, p);
+  const words = { cards: "written into each card", lore: "one lorebook entry", none: "not exported" };
+  await rec(c, p, { kind: "text", target: "relout", label: `Relationships are now ${words[output]}`, before: JSON.stringify(before), after: JSON.stringify(output) });
+}
+async function setPositions(userId, p, pos) {
+  for (const [id, v] of Object.entries(pos))
+    if (v && Number.isFinite(v.x) && Number.isFinite(v.y))
+      p.rel.pos[id] = { x: Math.round(v.x), y: Math.round(v.y) };
+  await saveProject(userId, p);
+}
+function cardSnap(card) {
+  return JSON.stringify({ sections: card.sections, rawDescription: card.rawDescription, descriptionMode: card.descriptionMode, formatId: card.formatId });
+}
+async function snapshotChange(c, p, card, label, mutate) {
+  const before = cardSnap(card);
   mutate();
-  const after = snapshotOf(p);
+  const after = cardSnap(card);
   if (before === after)
     return;
   await touch(c, p);
-  await record(c.userId, p.id, { author: c.author, kind: "text", target: "project:snapshot", label, before, after, sessionId: c.sessionId });
+  await rec(c, p, { kind: "text", target: `cardsnap:${card.id}`, label, before, after });
 }
-async function setFormat(c, p, format, addMissingSections) {
-  await snapshotChange(c, p, `Switched format to ${format.name}`, () => {
-    p.formatId = format.id;
+async function setFormat(c, p, cardId, format, addMissingSections) {
+  const card = needCard(p, cardId);
+  await snapshotChange(c, p, card, `Switched ${p.cards.length > 1 ? `${cardDisplayName(card)}'s` : "the"} format to ${format.name}`, () => {
+    card.formatId = format.id;
     if (addMissingSections) {
-      const have = new Set(p.sections.map((s) => s.title.trim().toLowerCase()));
+      const have = new Set(card.sections.map((s) => s.title.trim().toLowerCase()));
       for (const s of format.sections)
         if (!have.has(s.title.toLowerCase()))
-          p.sections.push({ id: uid("sec"), title: s.title, body: "" });
+          card.sections.push({ id: uid("sec"), title: s.title, body: "" });
     }
   });
 }
-async function setDescriptionMode(c, p, mode) {
-  await snapshotChange(c, p, mode === "raw" ? "Switched description to raw text" : "Switched description to sections", () => {
-    p.descriptionMode = mode;
+async function setDescriptionMode(c, p, cardId, mode) {
+  const card = needCard(p, cardId);
+  await snapshotChange(c, p, card, mode === "raw" ? "Switched description to raw text" : "Switched description to sections", () => {
+    card.descriptionMode = mode;
   });
 }
-async function splitRaw(c, p) {
-  await snapshotChange(c, p, "Sorted the raw description into sections", () => {
-    const parts = splitDescription(p.rawDescription, () => uid("sec"));
+async function splitRaw(c, p, cardId) {
+  const card = needCard(p, cardId);
+  await snapshotChange(c, p, card, `Sorted ${p.cards.length > 1 ? `${cardDisplayName(card)}'s` : "the"} raw description into sections`, () => {
+    const parts = splitDescription(card.rawDescription, () => uid("sec"));
     if (!parts.length)
       throw new OpError("The raw description is empty.");
-    p.sections = parts;
-    p.rawDescription = "";
-    p.descriptionMode = "sections";
+    card.sections = parts;
+    card.rawDescription = "";
+    card.descriptionMode = "sections";
   });
 }
-async function setAvatar(c, p, dataUrl) {
-  p.avatar = dataUrl;
+async function setAvatar(c, p, cardId, dataUrl) {
+  const card = needCard(p, cardId);
+  card.avatar = dataUrl;
   await touch(c, p, true);
-  await record(c.userId, p.id, { author: c.author, kind: "text", target: "project:avatar", label: dataUrl ? "Set the avatar image" : "Removed the avatar image", before: "", after: "", sessionId: c.sessionId });
+  await rec(c, p, { kind: "text", target: `cardavatar:${card.id}`, label: `${dataUrl ? "Set" : "Removed"} ${p.cards.length > 1 ? `${cardDisplayName(card)}'s` : "the"} avatar image`, before: "", after: "" });
 }
 var WHOLE = {
-  card: (p) => JSON.stringify({ card: p.card, sections: p.sections, rawDescription: p.rawDescription, descriptionMode: p.descriptionMode, mode: p.mode, characterId: p.characterId, characterName: p.characterName }),
+  card: (card) => JSON.stringify(card),
   lore: (p) => JSON.stringify({ lore: p.lore })
 };
-async function replaceWhole(c, p, key, label, mutate) {
-  const before = WHOLE[key](p);
-  mutate();
-  const after = WHOLE[key](p);
+async function replaceCard(c, p, cardId, label, mutate) {
+  const card = needCard(p, cardId);
+  const before = WHOLE.card(card);
+  mutate(card);
   await touch(c, p, true);
-  await record(c.userId, p.id, { author: c.author, kind: "import", target: `project:${key}`, label, before, after, sessionId: c.sessionId });
+  await rec(c, p, { kind: "import", target: `cardwhole:${card.id}`, label, before, after: WHOLE.card(card) });
+}
+async function replaceLore(c, p, label, mutate) {
+  const before = WHOLE.lore(p);
+  mutate();
+  await touch(c, p, true);
+  await rec(c, p, { kind: "import", target: "project:lore", label, before, after: WHOLE.lore(p) });
 }
 async function propose(c, p, target, after, reason) {
   const current = readTarget(p, target);
@@ -1043,11 +1393,12 @@ async function keepProposal(userId, p, id, edited) {
     throw new OpError("That suggestion is gone.");
   p.proposals = p.proposals.filter((x) => x.id !== id);
   const value = edited ?? pr.after;
-  const label = edited !== null && edited !== pr.after ? `Kept Doodle's suggestion for ${targetLabel(p, pr.target)}, with your edits` : `Kept Doodle's suggestion for ${targetLabel(p, pr.target)}`;
-  const ch = await setText({ userId, author: edited !== null && edited !== pr.after ? "you" : "doodle", sessionId: pr.sessionId }, p, pr.target, value, label);
+  const changed = edited !== null && edited !== pr.after;
+  const label = changed ? `Kept Doodle's suggestion for ${targetLabel(p, pr.target)}, with your edits` : `Kept Doodle's suggestion for ${targetLabel(p, pr.target)}`;
+  const ch = await setText({ userId, author: changed ? "you" : "doodle", sessionId: pr.sessionId }, p, pr.target, value, label);
   if (!ch)
     await saveProject(userId, p, true);
-  p.feedback.push(`The user kept your change to ${targetLabel(p, pr.target)}${edited !== null && edited !== pr.after ? " after editing it" : ""}.`);
+  p.feedback.push(`The user kept your change to ${targetLabel(p, pr.target)}${changed ? " after editing it" : ""}.`);
 }
 async function declineProposal(userId, p, id) {
   const pr = p.proposals.find((x) => x.id === id);
@@ -1061,6 +1412,12 @@ function insertAt(arr, index, item) {
   const i = typeof index === "number" ? Math.max(0, Math.min(arr.length, index)) : arr.length;
   arr.splice(i, 0, item);
 }
+function unwrap(json, p) {
+  const v = JSON.parse(json);
+  if (v && typeof v === "object" && "item" in v && "cardId" in v)
+    return { card: cardById(p, v.cardId) ?? p.cards[0], item: v.item };
+  return { card: p.cards[0], item: v };
+}
 async function revertChange(c, p, changeId) {
   const list = await loadHistory(c.userId, p.id);
   const ch = list.find((x) => x.id === changeId);
@@ -1069,85 +1426,156 @@ async function revertChange(c, p, changeId) {
   if (ch.reverted)
     throw new OpError("That change was already undone.");
   const [kind, id, field] = ch.target.split(":");
-  let undo;
   const base = { author: c.author, sessionId: c.sessionId, target: ch.target };
+  const undid = `Undid: ${ch.label}`;
+  let undo;
   if (ch.kind === "add") {
     if (kind === "section") {
-      const i = p.sections.findIndex((x) => x.id === id);
-      if (i < 0)
+      const hit = findSection(p, id);
+      if (!hit)
         throw new OpError("That section is already gone.");
-      const [s] = p.sections.splice(i, 1);
-      undo = { ...base, kind: "remove", label: `Undid: ${ch.label}`, before: JSON.stringify(s), after: "", index: i };
+      const i = hit[0].sections.indexOf(hit[1]);
+      hit[0].sections.splice(i, 1);
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify({ cardId: hit[0].id, item: hit[1] }), after: "", index: i };
     } else if (kind === "greeting") {
-      const i = p.card.greetings.findIndex((x) => x.id === id);
-      if (i < 0)
+      const hit = findGreeting(p, id);
+      if (!hit)
         throw new OpError("That greeting is already gone.");
-      const [g] = p.card.greetings.splice(i, 1);
-      undo = { ...base, kind: "remove", label: `Undid: ${ch.label}`, before: JSON.stringify(g), after: "", index: i };
+      const i = hit[0].card.greetings.indexOf(hit[1]);
+      hit[0].card.greetings.splice(i, 1);
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify({ cardId: hit[0].id, item: hit[1] }), after: "", index: i };
     } else if (kind === "lore") {
       const i = p.lore.entries.findIndex((x) => x.id === id);
       if (i < 0)
         throw new OpError("That entry is already gone.");
       const [e] = p.lore.entries.splice(i, 1);
-      undo = { ...base, kind: "remove", label: `Undid: ${ch.label}`, before: JSON.stringify(e), after: "", index: i };
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify(e), after: "", index: i };
+    } else if (kind === "carddoc") {
+      if (p.cards.length <= 1)
+        throw new OpError("A project needs at least one card.");
+      const i = p.cards.findIndex((x) => x.id === id);
+      if (i < 0)
+        throw new OpError("That card is already gone.");
+      const [card] = p.cards.splice(i, 1);
+      const links = p.rel.links.filter((l) => l.from === id || l.to === id);
+      p.rel.links = p.rel.links.filter((l) => !links.includes(l));
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify({ card, links, pos: p.rel.pos[id] }), after: "", index: i };
+    } else if (kind === "node") {
+      const i = p.rel.nodes.findIndex((x) => x.id === id);
+      if (i < 0)
+        throw new OpError("That person is already gone.");
+      const [n] = p.rel.nodes.splice(i, 1);
+      const links = p.rel.links.filter((l) => l.from === id || l.to === id);
+      p.rel.links = p.rel.links.filter((l) => !links.includes(l));
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify({ item: n, links, pos: p.rel.pos[id] }), after: "", index: i };
+    } else if (kind === "rel") {
+      const i = p.rel.links.findIndex((x) => x.id === id);
+      if (i < 0)
+        throw new OpError("That relationship is already gone.");
+      const [l] = p.rel.links.splice(i, 1);
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify(l), after: "", index: i };
     } else
       throw new OpError("This change cannot be undone.");
   } else if (ch.kind === "remove") {
-    const item = JSON.parse(ch.before);
-    if (kind === "section")
-      insertAt(p.sections, ch.index, item);
-    else if (kind === "greeting")
-      insertAt(p.card.greetings, ch.index, item);
-    else if (kind === "lore")
-      insertAt(p.lore.entries, ch.index, item);
+    if (kind === "section") {
+      const { card, item } = unwrap(ch.before, p);
+      insertAt(card.sections, ch.index, item);
+    } else if (kind === "greeting") {
+      const { card, item } = unwrap(ch.before, p);
+      insertAt(card.card.greetings, ch.index, item);
+    } else if (kind === "lore")
+      insertAt(p.lore.entries, ch.index, JSON.parse(ch.before));
+    else if (kind === "carddoc") {
+      const v = JSON.parse(ch.before);
+      insertAt(p.cards, ch.index, v.card);
+      p.rel.links.push(...v.links || []);
+      if (v.pos)
+        p.rel.pos[v.card.id] = v.pos;
+    } else if (kind === "node") {
+      const v = JSON.parse(ch.before);
+      insertAt(p.rel.nodes, ch.index, v.item);
+      p.rel.links.push(...v.links || []);
+      if (v.pos)
+        p.rel.pos[v.item.id] = v.pos;
+    } else if (kind === "rel")
+      insertAt(p.rel.links, ch.index, JSON.parse(ch.before));
     else
       throw new OpError("This change cannot be undone.");
-    undo = { ...base, kind: "add", label: `Undid: ${ch.label}`, before: "", after: ch.before, index: ch.index };
+    undo = { ...base, kind: "add", label: undid, before: "", after: ch.before, index: ch.index };
   } else if (ch.kind === "move") {
-    const arr = kind === "section" ? p.sections : p.lore.entries;
+    let arr;
+    if (kind === "section")
+      arr = findSection(p, id)?.[0].sections ?? [];
+    else if (kind === "carddoc")
+      arr = p.cards;
+    else
+      arr = p.lore.entries;
     const from = arr.findIndex((x) => x.id === id);
     if (from < 0)
       throw new OpError("That item is gone.");
     const [it] = arr.splice(from, 1);
     arr.splice(Math.min(arr.length, Number(ch.before)), 0, it);
-    undo = { ...base, kind: "move", label: `Undid: ${ch.label}`, before: String(from), after: ch.before };
+    undo = { ...base, kind: "move", label: undid, before: String(from), after: ch.before };
   } else if (ch.kind === "text") {
-    if (ch.target === "project:avatar")
+    if (kind === "cardavatar" || ch.target === "project:avatar")
       throw new OpError("Avatar changes cannot be undone from history. Pick the image again.");
-    if (ch.target === "project:snapshot") {
-      const now = snapshotOf(p);
-      Object.assign(p, JSON.parse(ch.before));
-      undo = { ...base, kind: "text", label: `Undid: ${ch.label}`, before: now, after: ch.before };
+    if (kind === "cardsnap" || ch.target === "project:snapshot") {
+      const card = kind === "cardsnap" ? needCard(p, id) : p.cards[0];
+      const now = cardSnap(card);
+      Object.assign(card, JSON.parse(ch.before));
+      undo = { ...base, kind: "text", label: undid, before: now, after: ch.before };
     } else if (kind === "lorefield") {
       const e = p.lore.entries.find((x) => x.id === id);
       if (!e)
         throw new OpError("That entry is gone.");
       const now = e[field];
       e[field] = JSON.parse(ch.before);
-      undo = { ...base, kind: "text", label: `Undid: ${ch.label}`, before: JSON.stringify(now), after: ch.before };
+      undo = { ...base, kind: "text", label: undid, before: JSON.stringify(now), after: ch.before };
     } else if (kind === "lorebook" && id !== "name") {
       const now = p.lore[id];
       p.lore[id] = JSON.parse(ch.before);
-      undo = { ...base, kind: "text", label: `Undid: ${ch.label}`, before: JSON.stringify(now), after: ch.before };
+      undo = { ...base, kind: "text", label: undid, before: JSON.stringify(now), after: ch.before };
+    } else if (kind === "relfield") {
+      const i = p.rel.links.findIndex((x) => x.id === id);
+      if (i < 0)
+        throw new OpError("That relationship is gone.");
+      const now = JSON.stringify(p.rel.links[i]);
+      p.rel.links[i] = JSON.parse(ch.before);
+      undo = { ...base, kind: "text", label: undid, before: now, after: ch.before };
+    } else if (kind === "relout") {
+      const now = p.rel.output;
+      p.rel.output = JSON.parse(ch.before);
+      undo = { ...base, kind: "text", label: undid, before: JSON.stringify(now), after: ch.before };
     } else {
       const now = readTarget(p, ch.target);
       if (now === null)
         throw new OpError("That field no longer exists.");
       writeTarget(p, ch.target, ch.before);
-      undo = { ...base, kind: "text", label: `Undid: ${ch.label}`, before: now, after: ch.before };
+      undo = { ...base, kind: "text", label: undid, before: now, after: ch.before };
     }
-  } else if (ch.kind === "import" && (ch.target === "project:card" || ch.target === "project:lore")) {
-    const key = ch.target === "project:card" ? "card" : "lore";
-    const now = WHOLE[key](p);
-    Object.assign(p, JSON.parse(ch.before));
-    undo = { ...base, kind: "import", label: `Undid: ${ch.label}`, before: now, after: ch.before };
+  } else if (ch.kind === "import") {
+    if (ch.target === "project:lore") {
+      const now = WHOLE.lore(p);
+      Object.assign(p, JSON.parse(ch.before));
+      undo = { ...base, kind: "import", label: undid, before: now, after: ch.before };
+    } else if (kind === "cardwhole" || ch.target === "project:card") {
+      const card = kind === "cardwhole" ? needCard(p, id) : p.cards[0];
+      const now = WHOLE.card(card);
+      const prev = JSON.parse(ch.before);
+      if (kind === "cardwhole")
+        Object.assign(card, prev);
+      else
+        Object.assign(card, { card: prev.card, sections: prev.sections, rawDescription: prev.rawDescription, descriptionMode: prev.descriptionMode, mode: prev.mode, characterId: prev.characterId, characterName: prev.characterName });
+      undo = { ...base, kind: "import", label: undid, before: now, after: ch.before };
+    } else
+      throw new OpError("This change cannot be undone.");
   } else
     throw new OpError("This kind of change cannot be undone.");
   ch.reverted = true;
   await touch(c, p, true);
-  const rec = await record(c.userId, p.id, undo);
+  const r = await record(c.userId, p.id, undo);
   await saveHistory(c.userId, p.id, list, true);
-  return rec;
+  return r;
 }
 
 // src/doodle.ts
@@ -1171,6 +1599,8 @@ You help the user write a character card and its lorebook inside LumiSheet. The 
 - New lore entries get specific trigger keywords (the words people would actually say in chat) and content that says what the thing is, why it matters to the character, and what it looks like in a scene.
 - Use ask_user when the choice is between a few clear options. Use plain questions for open ones.
 - Don't ask what the sheet or chat already answers. Read first.
+- A project can hold several character cards that share one lorebook and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person; otherwise put them on the graph with add_person or in the lorebook.
+- Keep the relationship graph up to date. When the user tells you how two people relate, draw it with add_relationship. Labels are short ("older sister", "owes her money"). Use reciprocal for mutual ties, one-way for feelings that may not be returned.
 - You cannot save to the user's library yourself. When the card is ready, call open_apply_review so the user can review and apply it.`;
 var S = (description, properties, required = []) => ({
   type: "object",
@@ -1186,17 +1616,23 @@ var TOOLS = [
   { name: "edit_field", description: "Replace the entire text of one target.", parameters: S("", { target: str("Target id, e.g. section:sec_x:body or card:first_mes"), text: str("The new full text"), reason: str("One short line on why") }, ["target", "text"]) },
   { name: "replace_text", description: "Replace one exact passage inside a target. Use for small edits.", parameters: S("", { target: str("Target id"), find: str("Exact text to find, copied from the field"), replace: str("Replacement text"), reason: str("One short line on why") }, ["target", "find", "replace"]) },
   { name: "append_text", description: "Add text to the end of a target.", parameters: S("", { target: str("Target id"), text: str("Text to add"), reason: str("One short line on why") }, ["target", "text"]) },
-  { name: "add_section", description: "Add a description section.", parameters: S("", { title: str("Section title"), body: str("Section text, can be empty"), after_section_id: str("Insert after this section id. Omit to add at the end, empty string for the start.") }, ["title"]) },
+  { name: "add_section", description: "Add a description section to a card.", parameters: S("", { card_id: str("Card id from the sheet. Omit for the first card."), title: str("Section title"), body: str("Section text, can be empty"), after_section_id: str("Insert after this section id. Omit to add at the end, empty string for the start.") }, ["title"]) },
   { name: "rename_section", description: "Rename a section.", parameters: S("", { section_id: str("Section id"), title: str("New title") }, ["section_id", "title"]) },
   { name: "move_section", description: "Move a section to a 0-based position.", parameters: S("", { section_id: str("Section id"), position: numT("New 0-based index") }, ["section_id", "position"]) },
   { name: "remove_section", description: "Delete a section. The user may have to approve.", parameters: S("", { section_id: str("Section id"), reason: str("Why") }, ["section_id"]) },
-  { name: "add_greeting", description: "Add an alternate greeting.", parameters: S("", { text: str("Greeting text") }, ["text"]) },
+  { name: "add_greeting", description: "Add an alternate greeting to a card.", parameters: S("", { card_id: str("Card id from the sheet. Omit for the first card."), text: str("Greeting text") }, ["text"]) },
   { name: "remove_greeting", description: "Delete an alternate greeting. The user may have to approve.", parameters: S("", { greeting_id: str("Greeting id") }, ["greeting_id"]) },
   { name: "add_lore_entry", description: "Add a lorebook entry.", parameters: S("", { title: str("Entry title"), template: { type: "string", enum: LORE_TEMPLATES.map((t) => t.id), description: "Starting template" }, keys: str("Comma-separated trigger keywords"), content: str("Entry content"), constant: boolT("Always active instead of keyword-triggered") }, ["title"]) },
   { name: "set_lore_entry_options", description: "Change activation settings on a lore entry.", parameters: S("", { entry_id: str("Entry id"), constant: boolT("Always active"), disabled: boolT("Disabled"), position: numT("0 before char defs, 1 after, 2 before AN, 3 after AN, 4 at depth, 5 before examples, 6 after examples"), depth: numT("Chat depth when position is 4"), order: numT("Insertion order"), probability: numT("Activation chance 0-100") }, ["entry_id"]) },
   { name: "remove_lore_entry", description: "Delete a lore entry. The user may have to approve.", parameters: S("", { entry_id: str("Entry id"), reason: str("Why") }, ["entry_id"]) },
-  { name: "set_format", description: "Switch the description format. Ask the user first unless they asked for it.", parameters: S("", { format_id: str("Format id from the enabled list"), add_missing_sections: boolT("Add the format's default sections that are missing") }, ["format_id"]) },
-  { name: "sort_raw_description", description: "Split the raw description into sections by its existing tags or headers.", parameters: S("", {}) },
+  { name: "set_format", description: "Switch a card's description format. Ask the user first unless they asked for it.", parameters: S("", { card_id: str("Card id from the sheet. Omit for the first card."), format_id: str("Format id from the enabled list"), add_missing_sections: boolT("Add the format's default sections that are missing") }, ["format_id"]) },
+  { name: "sort_raw_description", description: "Split a card's raw description into sections by its existing tags or headers.", parameters: S("", { card_id: str("Card id from the sheet. Omit for the first card.") }) },
+  { name: "add_card", description: "Add another character card to this project, for example a sibling, rival or love interest the user wants as a full card. Fill it in afterwards with edit_field and add_section using its card id.", parameters: S("", { name: str("Character name"), format_id: str("Format id, omit for the default") }, ["name"]) },
+  { name: "add_relationship", description: "Draw a relationship on the graph between two people. Use card names or ids; anyone who is not a card is added to the graph as an extra person automatically.", parameters: S("", { from: str("Name or id of the first person"), to: str("Name or id of the second person"), label: str('Short label, like "older sister", "owes money to", "rivals"'), reciprocal: boolT("True if it applies both ways (siblings, rivals). False for one-way feelings (has a crush on, fears).") }, ["from", "to", "label"]) },
+  { name: "edit_relationship", description: "Change a relationship label, flip its direction, or make it one-way or two-way.", parameters: S("", { relationship_id: str("Relationship id from the graph"), label: str("New label"), reciprocal: boolT("Two-way or not"), reverse: boolT("Swap who it points from and to") }, ["relationship_id"]) },
+  { name: "remove_relationship", description: "Delete a relationship from the graph. The user may have to approve.", parameters: S("", { relationship_id: str("Relationship id"), reason: str("Why") }, ["relationship_id"]) },
+  { name: "add_person", description: "Put someone on the relationship graph who is not a full card (a parent, an ex, a boss). Give them a short note.", parameters: S("", { name: str("Name"), note: str("One line on who they are") }, ["name"]) },
+  { name: "remove_person", description: "Remove an extra person (not a card) and their relationships from the graph. The user may have to approve.", parameters: S("", { person_id: str("Person id") }, ["person_id"]) },
   { name: "reply_comment", description: "Reply in a comment thread the user opened.", parameters: S("", { comment_id: str("Comment id"), text: str("Reply") }, ["comment_id", "text"]) },
   { name: "resolve_comment", description: "Mark a comment thread as resolved after handling it.", parameters: S("", { comment_id: str("Comment id") }, ["comment_id"]) },
   { name: "ask_user", description: "Ask the user one or more multiple-choice questions and wait for the answer.", parameters: S("", { questions: { type: "array", items: { type: "object", properties: { header: str("Very short label"), question: str("The question"), options: { type: "array", items: { type: "string" } }, multi: boolT("Allow several answers") }, required: ["question", "options"] } } }, ["questions"]) },
@@ -1205,9 +1641,9 @@ var TOOLS = [
   { name: "list_world_books", description: "List the user's lorebooks (world books).", parameters: S("", {}) },
   { name: "read_world_book", description: "Read the entries of one lorebook.", parameters: S("", { world_book_id: str("World book id") }, ["world_book_id"]) },
   { name: "read_chat", description: "Read messages from the pinned roleplay chat, or another chat by id.", parameters: S("", { chat_id: str("Chat id, omit for the pinned chat"), from: numT("First message index, 0-based"), to: numT("Last message index, inclusive") }) },
-  { name: "open_apply_review", description: "Open the review screen so the user can apply the card and lorebook to their library.", parameters: S("", { note: str("What to point out to the user") }) }
+  { name: "open_apply_review", description: "Open the review screen so the user can apply the cards and lorebook to their library.", parameters: S("", { note: str("What to point out to the user") }) }
 ];
-var REMOVALS = new Set(["remove_section", "remove_greeting", "remove_lore_entry"]);
+var REMOVALS = new Set(["remove_section", "remove_greeting", "remove_lore_entry", "remove_relationship", "remove_person"]);
 function globMatch(glob, name) {
   const rx = new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i");
   return rx.test(name);
@@ -1260,34 +1696,41 @@ function noteUsage(userId, tokens) {
 function clip(s, n) {
   return s.length > n ? s.slice(0, n) + `\u2026 [${s.length - n} more characters]` : s;
 }
-function sheetText(p, formats) {
-  const fmt = formats.find((f) => f.id === p.formatId);
+function cardText(p, card, formats, i) {
+  const fmt = formats.find((f) => f.id === card.formatId);
   const lines = [];
-  lines.push(`Project: ${p.name}`);
-  lines.push(p.mode === "edit" && p.characterId ? `Mode: editing the library card "${p.characterName || p.card.name}" (id ${p.characterId})` : "Mode: making a new card");
-  lines.push(`Format: ${fmt ? `${fmt.name} (${fmt.id}). ${fmt.doodleNote}` : p.formatId}`);
-  lines.push(`Description is written as: ${p.descriptionMode === "raw" ? "one raw text [project:raw]" : "sections"}`);
-  lines.push("");
-  if (p.descriptionMode === "raw") {
-    lines.push("## Description [project:raw]", p.rawDescription || "(empty)", "");
+  lines.push(`# Card ${i + 1}: ${cardDisplayName(card)} (card id ${card.id})`);
+  lines.push(card.mode === "edit" && card.characterId ? `Mode: editing the library card "${card.characterName || card.card.name}" (library id ${card.characterId})` : "Mode: a new card");
+  lines.push(`Format: ${fmt ? `${fmt.name} (${fmt.id}). ${fmt.doodleNote}` : card.formatId}`);
+  lines.push(`Description is written as: ${card.descriptionMode === "raw" ? `one raw text [raw:${card.id}]` : "sections"}`);
+  if (card.descriptionMode === "raw") {
+    lines.push(`## Description [raw:${card.id}]`, card.rawDescription || "(empty)");
   } else {
     lines.push("## Description sections");
-    if (!p.sections.length)
+    if (!card.sections.length)
       lines.push("(no sections)");
-    p.sections.forEach((s, i) => {
-      lines.push(`### ${i}. ${s.title || "Untitled"} [section:${s.id}:body] (rename via section id ${s.id})`);
+    card.sections.forEach((s, n) => {
+      lines.push(`### ${n}. ${s.title || "Untitled"} [section:${s.id}:body] (rename via section id ${s.id})`);
       lines.push(s.body || "(empty)");
     });
-    lines.push("");
   }
   lines.push("## Card fields");
   for (const [k, label] of CARD_TEXT_FIELDS) {
-    const v = String(p.card[k] ?? "");
-    lines.push(`### ${label} [card:${k}]`, v || "(empty)");
+    const v = String(card.card[k] ?? "");
+    lines.push(`### ${label} [card:${card.id}:${k}]`, v || "(empty)");
   }
-  p.card.greetings.forEach((g, i) => lines.push(`### Alternate greeting ${i + 1} [greeting:${g.id}]`, g.text || "(empty)"));
+  card.card.greetings.forEach((g, n) => lines.push(`### Alternate greeting ${n + 1} [greeting:${g.id}]`, g.text || "(empty)"));
+  return lines;
+}
+function sheetText(p, formats) {
+  const lines = [];
+  lines.push(`Project: ${p.name}`);
+  lines.push(`${p.cards.length} card${p.cards.length === 1 ? "" : "s"}: ${p.cards.map((c) => `${cardDisplayName(c)} (${c.id})`).join(", ")}`);
   lines.push("");
-  lines.push(`## Lorebook${p.lore.name ? ` "${p.lore.name}"` : ""} [lorebook:name]`);
+  p.cards.forEach((card, i) => {
+    lines.push(...cardText(p, card, formats, i), "");
+  });
+  lines.push(`# Lorebook${p.lore.name ? ` "${p.lore.name}"` : ""} [lorebook:name] (shared by every card)`);
   if (!p.lore.entries.length)
     lines.push("(no entries)");
   for (const e of p.lore.entries) {
@@ -1296,9 +1739,18 @@ function sheetText(p, formats) {
     lines.push(`Settings: ${e.constant ? "always active" : "keyword-triggered"}${e.disabled ? ", disabled" : ""}, position ${e.position}, order ${e.order}, chance ${e.probability}%`);
     lines.push(`Content [lore:${e.id}:content]:`, e.content || "(empty)");
   }
+  lines.push("", "# Relationship graph");
+  const words = { cards: "each card gets a Relationships section", lore: "one always-on lorebook entry", none: "not exported, planning only" };
+  lines.push(`Exported as: ${words[p.rel.output]}`);
+  if (p.rel.nodes.length)
+    lines.push("Extra people (not cards): " + p.rel.nodes.map((n) => `${n.name} (person id ${n.id})${n.note ? ` - ${n.note}` : ""}`).join("; "));
+  if (!p.rel.links.length)
+    lines.push("(no relationships yet)");
+  for (const l of p.rel.links)
+    lines.push(`- ${nodeName(p, l.from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, l.to)}: ${l.label || "related"} (relationship id ${l.id}, label [rel:${l.id}:label])`);
   const open = p.comments.filter((c) => !c.resolved);
   if (open.length) {
-    lines.push("", "## Open comments");
+    lines.push("", "# Open comments");
     for (const c of open) {
       lines.push(`- Comment ${c.id} on ${targetLabel(p, c.target)}${c.quote ? ` about "${clip(c.quote, 200)}"` : ""}:`);
       for (const m of c.thread)
@@ -1306,7 +1758,7 @@ function sheetText(p, formats) {
     }
   }
   if (p.proposals.length) {
-    lines.push("", "## Your suggestions still waiting for the user");
+    lines.push("", "# Your suggestions still waiting for the user");
     for (const pr of p.proposals)
       lines.push(`- ${targetLabel(p, pr.target)} [${pr.target}]: ${clip(pr.after, 300)}`);
   }
@@ -1397,7 +1849,10 @@ async function runTool(r, call) {
     }
   }
   if (REMOVALS.has(call.name) && r.settings.requireChangeApproval) {
-    const what = call.name === "remove_section" ? `the section "${p.sections.find((x) => x.id === s("section_id"))?.title ?? s("section_id")}"` : call.name === "remove_lore_entry" ? `the lore entry "${p.lore.entries.find((x) => x.id === s("entry_id"))?.title ?? s("entry_id")}"` : "an alternate greeting";
+    const what = call.name === "remove_section" ? `the section "${findSection(p, s("section_id"))?.[1].title ?? s("section_id")}"` : call.name === "remove_lore_entry" ? `the lore entry "${p.lore.entries.find((x) => x.id === s("entry_id"))?.title ?? s("entry_id")}"` : call.name === "remove_relationship" ? `the relationship "${(() => {
+      const l = p.rel.links.find((x) => x.id === s("relationship_id"));
+      return l ? `${nodeName(p, l.from)} \u2013 ${nodeName(p, l.to)}: ${l.label}` : s("relationship_id");
+    })()}"` : call.name === "remove_person" ? `${p.rel.nodes.find((x) => x.id === s("person_id"))?.name ?? "a person"} from the graph` : "an alternate greeting";
     const ok = await approve(r, call.name, `Doodle wants to delete ${what}.${s("reason") ? ` ${s("reason")}` : ""}`);
     if (!ok)
       return { result: "The user said no to deleting it.", event: { name: call.name, summary: `Declined: delete ${what}`, status: "denied" } };
@@ -1436,13 +1891,13 @@ async function runTool(r, call) {
     }
     case "add_section": {
       const after = typeof a.after_section_id === "string" ? a.after_section_id : null;
-      const sec = await addSection(opCtx(r), p, s("title"), r.settings.requireChangeApproval ? "" : s("body"), after);
+      const sec = await addSection(opCtx(r), p, s("card_id") || null, s("title"), r.settings.requireChangeApproval ? "" : s("body"), after);
       if (r.settings.requireChangeApproval && s("body"))
         await propose(opCtx(r), p, `section:${sec.id}:body`, s("body"), "New section");
       return done(`Added section ${sec.id}.`, `Added section "${sec.title}"`);
     }
     case "rename_section": {
-      const sec = p.sections.find((x) => x.id === s("section_id"));
+      const sec = findSection(p, s("section_id"))?.[1];
       if (!sec)
         throw new OpError("No section with that id.");
       await setText(opCtx(r), p, `section:${sec.id}:title`, s("title"));
@@ -1456,7 +1911,7 @@ async function runTool(r, call) {
       return done("Removed.", `Removed section "${sec.title}"`);
     }
     case "add_greeting": {
-      const g = await addGreeting(opCtx(r), p, r.settings.requireChangeApproval ? "" : s("text"));
+      const g = await addGreeting(opCtx(r), p, s("card_id") || null, r.settings.requireChangeApproval ? "" : s("text"));
       if (r.settings.requireChangeApproval)
         await propose(opCtx(r), p, `greeting:${g.id}`, s("text"), "New greeting");
       return done(`Added greeting ${g.id}.`, "Added an alternate greeting");
@@ -1489,12 +1944,52 @@ async function runTool(r, call) {
       const f = r.formats.find((x) => x.id === s("format_id") && x.enabled);
       if (!f)
         throw new OpError("That format is not enabled. Use an id from the enabled list.");
-      await setFormat(opCtx(r), p, f, a.add_missing_sections === true);
+      await setFormat(opCtx(r), p, s("card_id") || null, f, a.add_missing_sections === true);
       return done(`Format is now ${f.name}.`, `Switched format to ${f.name}`);
     }
-    case "sort_raw_description":
-      await splitRaw(opCtx(r), p);
-      return done(`Sorted into ${p.sections.length} sections. ${p.sections.map((x) => `${x.title} (${x.id})`).join(", ")}`, "Sorted the raw description into sections");
+    case "sort_raw_description": {
+      const card = needCard(p, s("card_id") || null);
+      await splitRaw(opCtx(r), p, card.id);
+      return done(`Sorted into ${card.sections.length} sections. ${card.sections.map((x) => `${x.title} (${x.id})`).join(", ")}`, "Sorted a raw description into sections");
+    }
+    case "add_card": {
+      const f = r.formats.find((x) => x.id === s("format_id") && x.enabled) ?? r.formats.find((x) => x.enabled);
+      const card = await addCard(opCtx(r), p, f, s("name"));
+      r.send({ type: "focus_card", projectId: p.id, cardId: card.id });
+      return done(`Added card ${card.id} for ${s("name")}. Its sections: ${card.sections.map((x) => `${x.title} (${x.id})`).join(", ")}. Name field is [card:${card.id}:name].`, `Added a card for ${s("name")}`);
+    }
+    case "add_relationship": {
+      const from = await resolveNode(opCtx(r), p, s("from"), true);
+      const to = await resolveNode(opCtx(r), p, s("to"), true);
+      const l = await addLink(opCtx(r), p, from, to, s("label"), a.reciprocal !== false);
+      return done(`Linked (relationship id ${l.id}).`, `Linked ${nodeName(p, from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, to)}: ${l.label}`);
+    }
+    case "edit_relationship": {
+      const id = s("relationship_id");
+      const l = p.rel.links.find((x) => x.id === id);
+      if (!l)
+        throw new OpError("No relationship with that id.");
+      if (typeof a.label === "string")
+        await setText(opCtx(r), p, `rel:${id}:label`, a.label);
+      if (typeof a.reciprocal === "boolean")
+        await setLinkOpt(opCtx(r), p, id, "reciprocal", a.reciprocal);
+      if (a.reverse === true)
+        await setLinkOpt(opCtx(r), p, id, "reverse", true);
+      return done("Updated.", `Updated ${nodeName(p, l.from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, l.to)}`);
+    }
+    case "remove_relationship":
+      await removeLink(opCtx(r), p, s("relationship_id"));
+      return done("Removed.", "Removed a relationship");
+    case "add_person": {
+      const id = await resolveNode(opCtx(r), p, s("name"), false).catch(() => "");
+      if (id)
+        return done(`${s("name")} is already on the graph (id ${id}).`, `${s("name")} is already on the graph`);
+      const n = await addNode(opCtx(r), p, s("name"), s("note"));
+      return done(`Added person ${n.id}.`, `Added ${n.name} to the graph`);
+    }
+    case "remove_person":
+      await removeNode(opCtx(r), p, s("person_id"));
+      return done("Removed.", "Removed a person from the graph");
     case "reply_comment": {
       const c = p.comments.find((x) => x.id === s("comment_id"));
       if (!c)
@@ -2062,17 +2557,24 @@ function stEntry(e, i) {
     displayIndex: i
   };
 }
+function exportEntries(p) {
+  const list = [...p.lore.entries];
+  if (p.rel.output === "lore" && p.rel.links.length) {
+    list.push({ ...blankEntry("relationships", "blank", "Relationships"), constant: true, content: relText(p) });
+  }
+  return list;
+}
 function loreBookJson(p) {
   const entries = {};
-  p.lore.entries.forEach((e, i) => {
+  exportEntries(p).forEach((e, i) => {
     entries[String(i)] = stEntry(e, i);
   });
-  return { name: p.lore.name || `${p.card.name || p.name} lore`, entries };
+  return { name: p.lore.name || `${p.name} lore`, entries };
 }
-function cardJson(p, format) {
-  const c = compileCard(p, format);
+function cardJson(p, card, formats) {
+  const c = compileProjectCard(p, card, formats);
   const data = {
-    name: c.name || p.name,
+    name: c.name || cardDisplayName(card),
     description: c.description,
     personality: c.personality,
     scenario: c.scenario,
@@ -2087,10 +2589,11 @@ function cardJson(p, format) {
     character_version: c.character_version,
     extensions: {}
   };
-  if (p.lore.entries.length) {
+  const loreList = exportEntries(p);
+  if (loreList.length) {
     data.character_book = {
       name: p.lore.name || `${data.name} lore`,
-      entries: p.lore.entries.map((e, i) => ({
+      entries: loreList.map((e, i) => ({
         id: i,
         keys: splitKeys(e.keys),
         secondary_keys: splitKeys(e.secondary),
@@ -2135,22 +2638,23 @@ async function needProject(userId, id) {
   return p;
 }
 var you = (userId) => ({ userId, author: "you", sessionId: null });
-function fillFromCard(p, c, newId) {
-  p.card.name = c.name;
-  p.card.personality = c.personality;
-  p.card.scenario = c.scenario;
-  p.card.first_mes = c.first_mes;
-  p.card.greetings = c.alternate_greetings.map((text) => ({ id: newId(), text }));
-  p.card.mes_example = c.mes_example;
-  p.card.creator_notes = c.creator_notes;
-  p.card.system_prompt = c.system_prompt;
-  p.card.post_history_instructions = c.post_history_instructions;
-  p.card.tags = c.tags.join(", ");
-  p.card.creator = c.creator;
-  p.card.character_version = c.character_version;
-  p.rawDescription = c.description;
-  p.descriptionMode = "raw";
-  p.sections = [];
+function fillFromCard(card, c, newId) {
+  const f = card.card;
+  f.name = c.name;
+  f.personality = c.personality;
+  f.scenario = c.scenario;
+  f.first_mes = c.first_mes;
+  f.greetings = c.alternate_greetings.map((text) => ({ id: newId(), text }));
+  f.mes_example = c.mes_example;
+  f.creator_notes = c.creator_notes;
+  f.system_prompt = c.system_prompt;
+  f.post_history_instructions = c.post_history_instructions;
+  f.tags = c.tags.join(", ");
+  f.creator = c.creator;
+  f.character_version = c.character_version;
+  card.rawDescription = c.description;
+  card.descriptionMode = "raw";
+  card.sections = [];
 }
 function entryFromRemote(e) {
   return {
@@ -2182,21 +2686,26 @@ function entryFromCardBook(e) {
     position: e.position === "after_char" ? 1 : typeof e.position === "number" ? e.position : 0
   };
 }
-async function loadCharacterInto(userId, p, characterId) {
+async function loadCharacterInto(userId, p, cardId, characterId, asNewCard = false) {
   const c = await spindle.characters.get(characterId, userId);
   if (!c)
     throw new Error("That character is no longer in your library.");
-  await replaceWhole(you(userId), p, "card", `Loaded "${c.name}" from the library`, () => {
-    fillFromCard(p, normalizeCardPayload(c), () => uid("g"));
-    p.mode = "edit";
-    p.characterId = c.id;
-    p.characterName = c.name;
+  let target = cardId;
+  if (asNewCard) {
+    const formats = await loadFormats(userId);
+    target = (await addCard(you(userId), p, formats.find((f) => f.enabled), c.name)).id;
+  }
+  await replaceCard(you(userId), p, target, `Loaded "${c.name}" from the library`, (card) => {
+    fillFromCard(card, normalizeCardPayload(c), () => uid("g"));
+    card.mode = "edit";
+    card.characterId = c.id;
+    card.characterName = c.name;
   });
   if (p.name === "Untitled project") {
     p.name = c.name;
     await saveProject(userId, p, true);
   }
-  return c;
+  return { character: c, cardId: target };
 }
 async function loadWorldBookInto(userId, p, worldBookId) {
   const b = await spindle.world_books.get(worldBookId, userId);
@@ -2209,15 +2718,13 @@ async function loadWorldBookInto(userId, p, worldBookId) {
     if (all.length >= page.total || !page.data.length)
       break;
   }
-  await replaceWhole(you(userId), p, "lore", `Loaded lorebook "${b.name}" (${all.length} entries)`, () => {
+  await replaceLore(you(userId), p, `Loaded lorebook "${b.name}" (${all.length} entries)`, () => {
     p.lore = { name: b.name, worldBookId: b.id, linkToCharacter: p.lore.linkToCharacter, entries: all.map(entryFromRemote) };
   });
 }
-async function applyPreview(userId, p) {
-  const formats = await loadFormats(userId);
-  const fmt = formats.find((f) => f.id === p.formatId);
-  const compiled = compileCard(p, fmt);
-  const lib = p.mode === "edit" && p.characterId ? await spindle.characters.get(p.characterId, userId) : null;
+async function previewCard(userId, p, card, formats) {
+  const compiled = compileProjectCard(p, card, formats);
+  const lib = card.mode === "edit" && card.characterId ? await spindle.characters.get(card.characterId, userId) : null;
   const libCard = lib ? normalizeCardPayload(lib) : null;
   const fields = [];
   for (const [key, label] of COMPILED_LABELS) {
@@ -2227,6 +2734,20 @@ async function applyPreview(userId, p) {
       continue;
     fields.push({ key, label, before, after, changed: before !== after, clears: !!before.trim() && !after.trim() });
   }
+  return {
+    cardId: card.id,
+    name: cardDisplayName(card),
+    target: libCard ? { kind: "update", name: lib.name, id: lib.id } : { kind: "create", name: compiled.name || cardDisplayName(card) },
+    fields,
+    avatar: !!card.avatar,
+    missingCharacter: card.mode === "edit" && !!card.characterId && !lib
+  };
+}
+async function applyPreview(userId, p) {
+  const formats = await loadFormats(userId);
+  const cards = [];
+  for (const card of p.cards)
+    cards.push(await previewCard(userId, p, card, formats));
   const entries = [];
   const remoteOnly = [];
   let book = null;
@@ -2250,17 +2771,19 @@ async function applyPreview(userId, p) {
     const same = r.content === e.content.trim() && r.comment === e.title && r.key.join(",") === splitKeys(e.keys).join(",") && r.keysecondary.join(",") === splitKeys(e.secondary).join(",") && r.constant === e.constant && r.disabled === e.disabled && r.position === e.position && r.depth === e.depth && r.order_value === e.order && r.probability === e.probability;
     entries.push({ id: e.id, title: e.title || "Untitled entry", action: same ? "same" : "update" });
   }
-  const localRemote = new Set(p.lore.entries.map((e) => e.remoteId).filter(Boolean));
+  const relOn = p.rel.output === "lore" && p.rel.links.length > 0;
+  if (relOn) {
+    const r = p.rel.loreRemoteId ? remote.get(p.rel.loreRemoteId) : null;
+    entries.push({ id: "rel", title: "Relationships (from the graph)", action: !r ? "create" : r.content === relText(p) ? "same" : "update" });
+  }
+  const localRemote = new Set([...p.lore.entries.map((e) => e.remoteId), p.rel.loreRemoteId].filter(Boolean));
   for (const [id, e] of remote)
     if (!localRemote.has(id))
       remoteOnly.push({ id, title: e.comment || "Untitled entry" });
   return {
     projectId: p.id,
-    target: libCard ? { kind: "update", name: lib.name, id: lib.id } : { kind: "create", name: compiled.name || p.name },
-    fields,
-    lore: { book, bookName: p.lore.name || `${compiled.name || p.name} lore`, entries, remoteOnly, link: p.lore.linkToCharacter },
-    avatar: !!p.avatar,
-    missingCharacter: p.mode === "edit" && !!p.characterId && !lib
+    cards,
+    lore: { book, bookName: p.lore.name || `${p.name} lore`, entries, remoteOnly, link: p.lore.linkToCharacter }
   };
 }
 function entryDto(e) {
@@ -2286,39 +2809,50 @@ function entryDto(e) {
 }
 async function applyCommit(userId, p, choice) {
   const formats = await loadFormats(userId);
-  const fmt = formats.find((f) => f.id === p.formatId);
-  const compiled = compileCard(p, fmt);
-  const picked = new Set(choice.fields);
-  const dto = {};
-  for (const [key] of COMPILED_LABELS)
-    if (picked.has(key))
-      dto[key] = compiled[key];
-  let character = p.mode === "edit" && p.characterId ? await spindle.characters.get(p.characterId, userId) : null;
   const done = [];
-  if (character) {
-    if (Object.keys(dto).length) {
-      character = await spindle.characters.update(character.id, dto, userId);
-      done.push(`updated ${Object.keys(dto).length} field${Object.keys(dto).length === 1 ? "" : "s"}`);
+  const applied = [];
+  for (const ch of choice.cards) {
+    const card = cardById(p, ch.cardId);
+    if (!card)
+      continue;
+    const compiled = compileProjectCard(p, card, formats);
+    const picked = new Set(ch.fields);
+    const dto = {};
+    for (const [key] of COMPILED_LABELS)
+      if (picked.has(key))
+        dto[key] = compiled[key];
+    let character = card.mode === "edit" && card.characterId ? await spindle.characters.get(card.characterId, userId) : null;
+    const label = cardDisplayName(card);
+    if (character) {
+      if (Object.keys(dto).length) {
+        character = await spindle.characters.update(character.id, dto, userId);
+        done.push(`updated ${label} (${Object.keys(dto).length} field${Object.keys(dto).length === 1 ? "" : "s"})`);
+      }
+    } else if (picked.size || ch.avatar) {
+      const name = dto.name || compiled.name || label;
+      character = await spindle.characters.create({ ...dto, name }, userId);
+      done.push(`created "${character.name}"`);
+      card.mode = "edit";
+      card.characterId = character.id;
+      card.characterName = character.name;
     }
-  } else if (picked.size || choice.avatar || choice.lore) {
-    const name = dto.name || compiled.name || p.name;
-    character = await spindle.characters.create({ ...dto, name }, userId);
-    done.push(`created "${character.name}"`);
-    p.mode = "edit";
-    p.characterId = character.id;
-    p.characterName = character.name;
+    if (character && ch.avatar && card.avatar) {
+      const { bytes, mime } = dataUrlBytes(card.avatar);
+      await spindle.characters.setAvatar(character.id, { data: bytes, mime_type: mime, filename: `avatar.${mime.split("/")[1] || "png"}` }, userId);
+      done.push(`set ${label}'s avatar`);
+    }
+    if (character) {
+      card.lastApplied = { at: Date.now(), characterId: character.id, worldBookId: p.lore.worldBookId };
+      applied.push({ id: character.id, worldBookIds: character.world_book_ids });
+    }
   }
-  if (character && choice.avatar && p.avatar) {
-    const { bytes, mime } = dataUrlBytes(p.avatar);
-    await spindle.characters.setAvatar(character.id, { data: bytes, mime_type: mime, filename: `avatar.${mime.split("/")[1] || "png"}` }, userId);
-    done.push("set the avatar");
-  }
-  if (choice.lore && p.lore.entries.length) {
+  const relOn = p.rel.output === "lore" && p.rel.links.length > 0;
+  if (choice.lore && (p.lore.entries.length || relOn)) {
     let bookId = p.lore.worldBookId;
     if (bookId && !await spindle.world_books.get(bookId, userId).catch(() => null))
       bookId = null;
     if (!bookId) {
-      const b = await spindle.world_books.create({ name: p.lore.name || `${compiled.name || p.name} lore`, description: "" }, userId);
+      const b = await spindle.world_books.create({ name: p.lore.name || `${p.name} lore`, description: "" }, userId);
       bookId = b.id;
       p.lore.worldBookId = b.id;
       if (!p.lore.name)
@@ -2328,36 +2862,46 @@ async function applyCommit(userId, p, choice) {
       await spindle.world_books.update(bookId, { name: p.lore.name }, userId).catch(() => {});
     }
     let made = 0, updated = 0;
-    for (const e of p.lore.entries) {
-      if (e.remoteId) {
-        const ok = await spindle.world_books.entries.update(e.remoteId, entryDto(e), userId).then(() => true).catch(() => false);
+    const sync = async (e, remoteId) => {
+      if (remoteId) {
+        const ok = await spindle.world_books.entries.update(remoteId, entryDto(e), userId).then(() => true).catch(() => false);
         if (ok) {
           updated++;
-          continue;
+          return remoteId;
         }
       }
       const created = await spindle.world_books.entries.create(bookId, entryDto(e), userId);
-      e.remoteId = created.id;
       made++;
-    }
+      return created.id;
+    };
+    for (const e of p.lore.entries)
+      e.remoteId = await sync(e, e.remoteId);
+    if (relOn)
+      p.rel.loreRemoteId = await sync({ ...blankEntry("rel", "blank", "Relationships"), constant: true, content: relText(p) }, p.rel.loreRemoteId);
     for (const id of choice.deleteRemote)
       await spindle.world_books.entries.delete(id, userId).catch(() => {});
     if (made || updated)
       done.push(`${made ? `added ${made} ` : ""}${made && updated ? "and " : ""}${updated ? `synced ${updated} ` : ""}lore entr${made + updated === 1 ? "y" : "ies"}`);
     if (choice.deleteRemote.length)
       done.push(`deleted ${choice.deleteRemote.length} old entr${choice.deleteRemote.length === 1 ? "y" : "ies"}`);
-    if (character && p.lore.linkToCharacter && !character.world_book_ids.includes(bookId)) {
-      character = await spindle.characters.update(character.id, { world_book_ids: [...character.world_book_ids, bookId] }, userId);
-      done.push("linked the lorebook to the character");
+    if (p.lore.linkToCharacter) {
+      let linked = 0;
+      for (const a of applied) {
+        if (a.worldBookIds.includes(bookId))
+          continue;
+        await spindle.characters.update(a.id, { world_book_ids: [...a.worldBookIds, bookId] }, userId);
+        linked++;
+      }
+      if (linked)
+        done.push(`attached the lorebook to ${linked} character${linked === 1 ? "" : "s"}`);
     }
   }
-  p.lastApplied = { at: Date.now(), characterId: p.characterId, worldBookId: p.lore.worldBookId };
   await saveProject(userId, p, true);
   const summary = done.length ? done.join(", ") : "nothing to change";
   await record(userId, p.id, { author: "you", kind: "apply", target: "project:apply", label: `Applied to library: ${summary}`, before: "", after: "", sessionId: null });
   return summary;
 }
-async function projectFromCardFile(userId, name, b64) {
+async function cardFromFile(name, b64) {
   const bytes = base64ToBytes(b64);
   let payload;
   let avatar = null;
@@ -2373,19 +2917,32 @@ async function projectFromCardFile(userId, name, b64) {
     else
       payload = JSON.parse(text);
   }
-  const card = normalizeCardPayload(payload);
+  return { card: normalizeCardPayload(payload), avatar };
+}
+async function importCardFile(userId, name, b64, intoProjectId) {
+  const { card, avatar } = await cardFromFile(name, b64);
   const formats = await loadFormats(userId);
-  const p = blankProject(uid("p"), card.name, formats.find((f) => f.enabled), () => uid("sec"));
-  fillFromCard(p, card, () => uid("g"));
-  p.avatar = avatar;
+  const fmt = formats.find((f) => f.enabled);
+  let p;
+  let doc;
+  if (intoProjectId) {
+    p = await needProject(userId, intoProjectId);
+    doc = await addCard(you(userId), p, fmt, card.name);
+  } else {
+    p = blankProject(uid("p"), card.name, fmt, () => uid("sec"));
+    doc = p.cards[0];
+  }
+  fillFromCard(doc, card, () => uid("g"));
+  doc.avatar = avatar;
   const book = card.character_book;
   if (book && Array.isArray(book.entries)) {
-    p.lore.name = book.name || "";
-    p.lore.entries = book.entries.map(entryFromCardBook);
+    if (!p.lore.name)
+      p.lore.name = book.name || "";
+    p.lore.entries.push(...book.entries.map(entryFromCardBook));
   }
   await saveProject(userId, p, true);
   await record(userId, p.id, { author: "you", kind: "import", target: "project:file", label: `Imported ${name}`, before: "", after: "", sessionId: null });
-  return p;
+  return { p, doc };
 }
 function attachmentText(name, mime, b64) {
   const bytes = base64ToBytes(b64);
@@ -2476,9 +3033,9 @@ async function handle(msg, userId) {
       await saveProject(userId, p, true);
       await record(userId, p.id, { author: "you", kind: "add", target: "project:new", label: "Started the project", before: "", after: "", sessionId: null });
       if (typeof msg.characterId === "string" && msg.characterId) {
-        const c = await loadCharacterInto(userId, p, msg.characterId);
-        if (msg.withLore && c.world_book_ids.length)
-          await loadWorldBookInto(userId, p, c.world_book_ids[0]).catch(() => {});
+        const { character } = await loadCharacterInto(userId, p, p.cards[0].id, msg.characterId);
+        if (msg.withLore && character.world_book_ids.length)
+          await loadWorldBookInto(userId, p, character.world_book_ids[0]).catch(() => {});
       }
       await pushLists(userId);
       await pushProject(userId, p);
@@ -2493,7 +3050,8 @@ async function handle(msg, userId) {
       copy.sessionIds = [];
       copy.defaultSessionId = null;
       copy.proposals = [];
-      copy.lastApplied = null;
+      for (const card of copy.cards)
+        card.lastApplied = null;
       await saveProject(userId, copy, true);
       await record(userId, copy.id, { author: "you", kind: "add", target: "project:new", label: `Copied from "${src.name}"`, before: "", after: "", sessionId: null });
       await pushLists(userId);
@@ -2513,16 +3071,18 @@ async function handle(msg, userId) {
       return;
     }
     case "import_card_file": {
-      const p = await projectFromCardFile(userId, String(msg.name || "card"), String(msg.data || ""));
+      const into = typeof msg.intoProjectId === "string" && msg.intoProjectId ? msg.intoProjectId : null;
+      const { p, doc } = await importCardFile(userId, String(msg.name || "card"), String(msg.data || ""), into);
       await pushLists(userId);
       await pushProject(userId, p);
-      send(userId, { type: "toast", text: `Imported "${p.card.name}" as a new project.` });
+      send(userId, { type: "focus_card", projectId: p.id, cardId: doc.id });
+      send(userId, { type: "toast", text: into ? `Added "${cardDisplayName(doc)}" as a new card.` : `Imported "${cardDisplayName(doc)}" as a new project.` });
       return;
     }
     case "edit_text": {
       const p = await needProject(userId, msg.projectId);
       await setText(you(userId), p, String(msg.target), String(msg.value ?? ""));
-      if (msg.target === "project:name" || msg.target === "card:name")
+      if (msg.target === "project:name" || /^card:[^:]+:name$/.test(String(msg.target)))
         await pushLists(userId);
       send(userId, { type: "history", projectId: p.id, history: await loadHistory(userId, p.id) });
       return;
@@ -2533,7 +3093,7 @@ async function handle(msg, userId) {
       const o = msg.op || {};
       switch (o.kind) {
         case "add_section":
-          await addSection(c, p, String(o.title || "New section"), "", o.afterId ?? null);
+          await addSection(c, p, o.cardId ?? null, String(o.title || "New section"), "", o.afterId ?? null);
           break;
         case "remove_section":
           await removeSection(c, p, String(o.id));
@@ -2542,7 +3102,7 @@ async function handle(msg, userId) {
           await moveSection(c, p, String(o.id), Number(o.to));
           break;
         case "add_greeting":
-          await addGreeting(c, p, "");
+          await addGreeting(c, p, o.cardId ?? null, "");
           break;
         case "remove_greeting":
           await removeGreeting(c, p, String(o.id));
@@ -2566,38 +3126,83 @@ async function handle(msg, userId) {
           const f = (await loadFormats(userId)).find((x) => x.id === o.formatId);
           if (!f)
             throw new Error("Unknown format.");
-          await setFormat(c, p, f, !!o.addMissing);
+          await setFormat(c, p, o.cardId ?? null, f, !!o.addMissing);
           break;
         }
         case "description_mode":
-          await setDescriptionMode(c, p, o.mode === "raw" ? "raw" : "sections");
+          await setDescriptionMode(c, p, o.cardId ?? null, o.mode === "raw" ? "raw" : "sections");
           break;
         case "split_raw":
-          await splitRaw(c, p);
+          await splitRaw(c, p, o.cardId ?? null);
           break;
         case "set_avatar":
-          await setAvatar(c, p, typeof o.dataUrl === "string" && o.dataUrl ? o.dataUrl : null);
+          await setAvatar(c, p, o.cardId ?? null, typeof o.dataUrl === "string" && o.dataUrl ? o.dataUrl : null);
           break;
-        case "load_character":
-          await loadCharacterInto(userId, p, String(o.characterId));
+        case "load_character": {
+          const { cardId } = await loadCharacterInto(userId, p, o.cardId ?? null, String(o.characterId), o.asNewCard === true);
+          if (o.asNewCard && cardId)
+            send(userId, { type: "focus_card", projectId: p.id, cardId });
           break;
+        }
         case "load_world_book":
           await loadWorldBookInto(userId, p, String(o.worldBookId));
           break;
         case "unlink_character":
-          await replaceWhole(c, p, "card", "Switched to making a new card", () => {
-            p.mode = "new";
-            p.characterId = null;
-            p.characterName = "";
+          await replaceCard(c, p, o.cardId ?? null, "Switched to making a new card", (card) => {
+            card.mode = "new";
+            card.characterId = null;
+            card.characterName = "";
           });
           break;
         case "unlink_lorebook":
-          await replaceWhole(c, p, "lore", "Detached the lorebook (next apply makes a new one)", () => {
+          await replaceLore(c, p, "Detached the lorebook (next apply makes a new one)", () => {
             p.lore.worldBookId = null;
             for (const e of p.lore.entries)
               e.remoteId = null;
+            p.rel.loreRemoteId = null;
           });
           break;
+        case "add_card": {
+          const formats = await loadFormats(userId);
+          const card = await addCard(c, p, formats.find((f) => f.id === o.formatId && f.enabled) ?? formats.find((f) => f.enabled), String(o.name || ""));
+          send(userId, { type: "focus_card", projectId: p.id, cardId: card.id });
+          break;
+        }
+        case "duplicate_card": {
+          const card = await duplicateCard(c, p, String(o.cardId));
+          send(userId, { type: "focus_card", projectId: p.id, cardId: card.id });
+          break;
+        }
+        case "remove_card":
+          await removeCard(c, p, String(o.cardId));
+          break;
+        case "move_card":
+          await moveCard(c, p, String(o.cardId), Number(o.to));
+          break;
+        case "add_node":
+          await addNode(c, p, String(o.name || ""), String(o.note || ""));
+          break;
+        case "remove_node":
+          await removeNode(c, p, String(o.id));
+          break;
+        case "add_link": {
+          const from = await resolveNode(c, p, String(o.from || ""), true);
+          const to = await resolveNode(c, p, String(o.to || ""), true);
+          await addLink(c, p, from, to, String(o.label || ""), o.reciprocal !== false);
+          break;
+        }
+        case "remove_link":
+          await removeLink(c, p, String(o.id));
+          break;
+        case "link_opt":
+          await setLinkOpt(c, p, String(o.id), o.key === "reverse" ? "reverse" : "reciprocal", !!o.value);
+          break;
+        case "rel_output":
+          await setRelOutput(c, p, o.output === "lore" ? "lore" : o.output === "none" ? "none" : "cards");
+          break;
+        case "rel_positions":
+          await setPositions(userId, p, o.pos || {});
+          return;
         default:
           throw new Error(`Unknown edit ${o.kind}`);
       }
@@ -2619,12 +3224,11 @@ async function handle(msg, userId) {
     }
     case "proposal_keep_all": {
       const p = await needProject(userId, msg.projectId);
-      const scope = msg.scope === "lore" ? "lore" : msg.scope === "sheet" ? "sheet" : "all";
-      for (const pr of [...p.proposals]) {
-        const isLore = pr.target.startsWith("lore:");
-        if (scope === "all" || scope === "lore" === isLore)
+      const scope = ["lore", "sheet", "rel"].includes(msg.scope) ? msg.scope : "all";
+      const kind = (t) => t.startsWith("lore:") ? "lore" : t.startsWith("rel:") || t.startsWith("node:") ? "rel" : "sheet";
+      for (const pr of [...p.proposals])
+        if (scope === "all" || kind(pr.target) === scope)
           await keepProposal(userId, p, pr.id, null);
-      }
       await pushProject(userId, p);
       return;
     }
@@ -2706,10 +3310,9 @@ async function handle(msg, userId) {
     case "apply_commit": {
       const p = await needProject(userId, msg.projectId);
       const summary = await applyCommit(userId, p, {
-        fields: Array.isArray(msg.fields) ? msg.fields.map(String) : [],
+        cards: Array.isArray(msg.cards) ? msg.cards.map((x) => ({ cardId: String(x.cardId), fields: Array.isArray(x.fields) ? x.fields.map(String) : [], avatar: x.avatar === true })) : [],
         lore: msg.lore === true,
-        deleteRemote: Array.isArray(msg.deleteRemote) ? msg.deleteRemote.map(String) : [],
-        avatar: msg.avatar === true
+        deleteRemote: Array.isArray(msg.deleteRemote) ? msg.deleteRemote.map(String) : []
       });
       send(userId, { type: "applied", projectId: p.id, summary });
       await pushProject(userId, p);
@@ -2718,21 +3321,23 @@ async function handle(msg, userId) {
     }
     case "export": {
       const p = await needProject(userId, msg.projectId);
-      const fmt = (await loadFormats(userId)).find((f) => f.id === p.formatId);
-      const base = (p.card.name || p.name).replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "card";
+      const formats = await loadFormats(userId);
+      const card = cardById(p, msg.cardId) ?? p.cards[0];
+      const slug = (t) => t.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "card";
+      const base = slug(cardDisplayName(card));
       if (msg.kind === "md")
-        send(userId, { type: "download", name: `${base}.md`, mime: "text/markdown", text: compileMarkdown(p, fmt) });
+        send(userId, { type: "download", name: `${slug(p.name)}.md`, mime: "text/markdown", text: compileMarkdown(p, formats) });
       else if (msg.kind === "card_json")
-        send(userId, { type: "download", name: `${base}.json`, mime: "application/json", text: JSON.stringify(cardJson(p, fmt), null, 2) });
+        send(userId, { type: "download", name: `${base}.json`, mime: "application/json", text: JSON.stringify(cardJson(p, card, formats), null, 2) });
       else if (msg.kind === "lore_json")
-        send(userId, { type: "download", name: `${base}-lorebook.json`, mime: "application/json", text: JSON.stringify(loreBookJson(p), null, 2) });
+        send(userId, { type: "download", name: `${slug(p.lore.name || p.name)}-lorebook.json`, mime: "application/json", text: JSON.stringify(loreBookJson(p), null, 2) });
       else if (msg.kind === "card_png") {
-        if (!p.avatar)
+        if (!card.avatar)
           throw new Error("Add an avatar image first. The PNG card is the avatar with the card data inside.");
-        const { bytes, mime } = dataUrlBytes(p.avatar);
+        const { bytes, mime } = dataUrlBytes(card.avatar);
         if (mime !== "image/png" || !isPng(bytes))
           throw new Error("PNG cards need a PNG avatar. Pick a PNG image as the avatar.");
-        send(userId, { type: "download", name: `${base}.png`, mime: "image/png", base64: bytesToBase64(embedCardInPng(bytes, cardJson(p, fmt))) });
+        send(userId, { type: "download", name: `${base}.png`, mime: "image/png", base64: bytesToBase64(embedCardInPng(bytes, cardJson(p, card, formats))) });
       } else
         throw new Error("Unknown export type.");
       return;
