@@ -63,11 +63,11 @@ export function md(text: string): string {
     if (list) { out.push(`</${list}>`); list = null }
     const h = line.match(/^#{1,4}\s+(.*)$/)
     if (h) { out.push(`<p class="ls-md-h">${inline(h[1])}</p>`); continue }
-    if (!line.trim()) { out.push('<br>'); continue }
+    if (!line.trim()) continue
     out.push(`<p>${inline(line)}</p>`)
   }
   if (list) out.push(`</${list}>`)
-  return out.join('').replace(/(<br>){2,}/g, '<br>')
+  return out.join('')
 }
 
 export function bytesToBase64(bytes: Uint8Array) {

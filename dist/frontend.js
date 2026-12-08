@@ -332,151 +332,172 @@ var STYLES = `
   --ls-dim:var(--lumiverse-text-dim,#7d7a75);
   --ls-bg:var(--lumiverse-bg,#1b1a19);
   --ls-raised:var(--lumiverse-bg-elevated,#242322);
-  --ls-deep:var(--lumiverse-bg-deep,#141312);
+  --ls-deep:var(--lumiverse-bg-dark,var(--lumiverse-bg-deep,#141312));
   --ls-hover:var(--lumiverse-bg-hover,rgba(255,255,255,.05));
+  --ls-fill:var(--lumiverse-fill-subtle,rgba(255,255,255,.03));
   --ls-border:var(--lumiverse-border,rgba(255,255,255,.1));
+  --ls-border-hover:var(--lumiverse-border-hover,rgba(255,255,255,.18));
   --ls-border-soft:var(--lumiverse-border-light,rgba(255,255,255,.06));
   --ls-primary:var(--lumiverse-primary,#8fb7ff);
+  --ls-primary-text:var(--lumiverse-primary-text,var(--lumiverse-primary,#8fb7ff));
+  --ls-primary-muted:var(--lumiverse-primary-muted,var(--lumiverse-primary,#8fb7ff));
   --ls-primary-soft:var(--lumiverse-primary-015,rgba(143,183,255,.15));
-  --ls-on-primary:var(--lumiverse-primary-contrast,#0d1420);
   --ls-danger:var(--lumiverse-danger,#e5736b);
   --ls-danger-soft:var(--lumiverse-danger-015,rgba(229,115,107,.15));
   --ls-success:var(--lumiverse-success,#7cc59a);
   --ls-success-soft:var(--lumiverse-success-015,rgba(124,197,154,.15));
   --ls-doodle:#f0a868;
-  --ls-doodle-soft:rgba(240,168,104,.14);
+  --ls-doodle-soft:rgba(240,168,104,.13);
   --ls-radius:var(--lumiverse-radius,10px);
   --ls-radius-sm:var(--lumiverse-radius-sm,6px);
+  --ls-radius-lg:var(--lumiverse-radius-lg,14px);
+  --ls-radius-xl:var(--lumiverse-radius-xl,18px);
   --ls-mono:var(--lumiverse-font-mono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);
   --ls-fast:var(--lumiverse-transition-fast,.12s ease);
-  display:flex;flex-direction:column;height:100%;min-height:0;color:var(--ls-text);font-size:13.5px;line-height:1.5;
-  position:relative;container-type:inline-size;background:var(--ls-bg);
+  position:relative;display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;
+  color:var(--ls-text);font-family:var(--lumiverse-font-family,inherit);font-size:13.5px;line-height:1.5;
+  background:var(--ls-bg);container-type:inline-size;container-name:ls;
 }
+:has(> div > [data-spindle-extension-root].ls),:has(> [data-spindle-extension-root].ls){padding:0!important}
 .ls *{box-sizing:border-box}
 :where(.ls) button{font:inherit;color:inherit;cursor:pointer}
 :where(.ls) input,:where(.ls) textarea,:where(.ls) select{font:inherit;color:var(--ls-text)}
+.ls input[type=checkbox]{accent-color:var(--ls-primary)}
 .ls [hidden]{display:none!important}
-.ls-hidden{display:none!important}
+.ls svg{flex:none}
+.ls.expanded{position:fixed;inset:0;z-index:10000;height:auto;box-shadow:0 0 0 1px var(--ls-border),0 24px 64px rgba(0,0,0,.45)}
 
-/* header */
-.ls-head{flex:none;padding:10px 12px 0;border-bottom:1px solid var(--ls-border);background:var(--ls-bg)}
+/* ---------- header ---------- */
+.ls-head{flex:none;background:var(--ls-raised);border-bottom:1px solid var(--ls-border);padding:8px 10px 0}
 .ls-headrow{display:flex;align-items:center;gap:6px;min-width:0}
 .ls-logo{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;flex:none;color:var(--ls-primary);background:var(--ls-primary-soft)}
 .ls-projbtn{flex:1;min-width:0;display:flex;align-items:center;gap:6px;background:none;border:1px solid transparent;border-radius:var(--ls-radius-sm);padding:4px 8px;text-align:left}
 .ls-projbtn:hover{background:var(--ls-hover);border-color:var(--ls-border-soft)}
-.ls-projname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ls-projname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ls-projsub{color:var(--ls-dim);font-size:11px;white-space:nowrap}
-.ls-icon{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:var(--ls-radius-sm);background:none;border:1px solid transparent;color:var(--ls-muted);flex:none;position:relative}
-.ls-icon:hover{background:var(--ls-hover);color:var(--ls-text)}
-.ls-icon.on{color:var(--ls-primary);background:var(--ls-primary-soft)}
-.ls-tabs{display:flex;gap:2px;margin-top:8px;overflow-x:auto;scrollbar-width:none}
+.ls-tabs{display:flex;gap:2px;margin:6px -10px 0;padding:0 6px;overflow-x:auto;scrollbar-width:none}
 .ls-tabs::-webkit-scrollbar{display:none}
-.ls-tab{display:inline-flex;align-items:center;gap:6px;padding:8px 10px 9px;border:0;background:none;color:var(--ls-muted);border-bottom:2px solid transparent;white-space:nowrap;font-size:12.5px}
+.ls-tab{display:inline-flex;align-items:center;gap:6px;padding:7px 10px 8px;border:0;background:none;color:var(--ls-muted);border-bottom:2px solid transparent;white-space:nowrap;font-size:12.5px;flex:none}
 .ls-tab:hover{color:var(--ls-text)}
 .ls-tab.on{color:var(--ls-text);border-bottom-color:var(--ls-primary);font-weight:600}
-.ls-badge{min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--ls-doodle);color:#1d1208;font-size:10.5px;font-weight:700;display:inline-grid;place-items:center}
-.ls-badge.blue{background:var(--ls-primary);color:var(--ls-on-primary)}
+.ls-badge{min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--ls-doodle);color:#1d1208;font-size:10.5px;font-weight:700;display:inline-grid;place-items:center;font-style:normal}
+.ls-badge.blue{background:var(--ls-primary);color:var(--lumiverse-primary-contrast,#0d1420)}
 
-/* layout */
-.ls-main{flex:1;min-height:0;display:flex}
-.ls-pane{flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain}
-.ls-side{display:none}
-.ls.wide .ls-side{display:flex;flex-direction:column;width:min(430px,38%);flex:none;border-left:1px solid var(--ls-border);min-height:0}
-.ls-doc{max-width:820px;margin:0 auto;padding:16px 14px 80px}
-.ls.expanded .ls-doc{padding:28px 32px 120px}
-.ls-banner{margin:10px 12px 0;padding:9px 12px;border-radius:var(--ls-radius-sm);background:var(--ls-danger-soft);color:var(--ls-text);font-size:12.5px;display:flex;gap:8px;align-items:flex-start}
-.ls-banner.info{background:var(--ls-primary-soft)}
-.ls-banner button{margin-left:auto}
-
-/* fullscreen */
-.ls.expanded{position:fixed;inset:0;z-index:9999;height:100vh;height:100dvh}
-.ls.expanded .ls-head{padding:12px 20px 0}
-
-/* buttons */
-.ls input[type=checkbox]{accent-color:var(--ls-primary)}
-.ls-btn{color:var(--ls-text);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 11px;border-radius:var(--ls-radius-sm);border:1px solid var(--ls-border);background:var(--ls-raised);font-size:12.5px;white-space:nowrap;transition:background var(--ls-fast),border-color var(--ls-fast)}
-.ls-btn:hover{background:var(--ls-hover);border-color:var(--ls-border)}
-.ls-btn:disabled{opacity:.45;cursor:default}
-.ls-btn.primary{background:var(--ls-primary);border-color:var(--ls-primary);color:var(--ls-on-primary);font-weight:600}
-.ls-btn.primary:hover{filter:brightness(1.08)}
-.ls-btn.ghost{background:none;border-color:transparent;color:var(--ls-muted)}
+/* ---------- controls ---------- */
+.ls-icon{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:var(--ls-radius-sm);background:none;border:1px solid transparent;color:var(--ls-muted);flex:none;padding:0}
+.ls-icon:hover{background:var(--ls-hover);color:var(--ls-text)}
+.ls-icon:disabled{opacity:.35;cursor:default}
+.ls-icon.xs{width:24px;height:24px}
+.ls-icon.xs svg{width:13px;height:13px}
+.ls-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 11px;border-radius:var(--ls-radius-sm);border:1px solid var(--ls-border);background:transparent;color:var(--ls-text);font-size:12px;white-space:nowrap;transition:background var(--ls-fast),border-color var(--ls-fast)}
+.ls-btn:hover{background:var(--ls-hover);border-color:var(--ls-border-hover)}
+.ls-btn:disabled{opacity:.4;cursor:default}
+.ls-btn.primary{background:var(--ls-primary);border-color:var(--ls-primary);color:var(--lumiverse-primary-contrast,var(--ls-text));font-weight:600}
+.ls-btn.primary:hover{background:var(--lumiverse-primary-hover,var(--ls-primary));filter:brightness(1.06)}
+.ls-btn.ghost{border-color:transparent;color:var(--ls-muted)}
 .ls-btn.ghost:hover{color:var(--ls-text);background:var(--ls-hover)}
 .ls-btn.danger{color:var(--ls-danger)}
 .ls-btn.danger.armed{background:var(--ls-danger);color:#fff;border-color:var(--ls-danger)}
-.ls-btn.small{padding:3px 8px;font-size:11.5px}
-.ls-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.ls-grow{flex:1}
-
-/* docs title area */
-.ls-cardbar{display:flex;align-items:center;gap:12px;margin-bottom:14px}
-.ls-avatar{width:56px;height:56px;border-radius:14px;flex:none;background:var(--ls-raised) center/cover no-repeat;border:1px dashed var(--ls-border);display:grid;place-items:center;color:var(--ls-dim);overflow:hidden}
-.ls-avatar.has{border-style:solid}
-.ls-avatar:hover{border-color:var(--ls-primary);color:var(--ls-primary)}
-.ls-mode{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:20px;font-size:11.5px;background:var(--ls-raised);border:1px solid var(--ls-border-soft);color:var(--ls-muted)}
-.ls-mode b{color:var(--ls-text);font-weight:600}
-.ls-title{width:100%;border:0;background:none;padding:2px 0;font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.2;outline:none}
-.ls-title::placeholder{color:var(--ls-dim)}
-.ls-byline{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:6px 0 18px;color:var(--ls-dim);font-size:12px}
-.ls-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:20px;border:1px solid var(--ls-border-soft);background:none;color:var(--ls-muted);font-size:11.5px}
-.ls-pill:hover{color:var(--ls-text);border-color:var(--ls-border)}
-.ls-pill.you{color:var(--ls-primary)}
-.ls-pill.doodle{color:var(--ls-doodle)}
-.ls-dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
-
-/* suggestion bar */
-.ls-waiting{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0 0 16px;border-radius:var(--ls-radius);background:var(--ls-doodle-soft);border:1px solid rgba(240,168,104,.35)}
-.ls-waiting .ls-doodlemark{color:var(--ls-doodle)}
-
-/* blocks */
-.ls-group{margin:22px 0 6px;display:flex;align-items:center;gap:8px}
-.ls-group h3{margin:0;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--ls-dim);font-weight:700}
-.ls-group .ls-line{flex:1;height:1px;background:var(--ls-border-soft)}
-.ls-seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--ls-raised);border:1px solid var(--ls-border-soft)}
-.ls-seg button{border:0;background:none;padding:3px 10px;border-radius:6px;font-size:11.5px;color:var(--ls-muted)}
-.ls-seg button.on{background:var(--ls-bg);color:var(--ls-text);box-shadow:0 1px 3px rgba(0,0,0,.25)}
-.ls-block{position:relative;margin:0 -10px;padding:8px 10px 10px;border-radius:var(--ls-radius);border:1px solid transparent;transition:background var(--ls-fast),border-color var(--ls-fast)}
-.ls-block:hover,.ls-block:focus-within{background:var(--ls-hover)}
-.ls-block:focus-within{border-color:var(--ls-border-soft)}
-.ls-block.by-doodle::before,.ls-block.by-you::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;border-radius:2px}
-.ls-block.by-doodle::before{background:var(--ls-doodle)}
-.ls-block.by-you::before{background:var(--ls-primary);opacity:.5}
-.ls-bhead{display:flex;align-items:center;gap:4px;min-height:28px}
-.ls-btitle{flex:1;min-width:0;border:0;background:none;font-size:15px;font-weight:650;padding:2px 0;outline:none}
-.ls-blabel{flex:1;min-width:0;font-size:13px;font-weight:600;color:var(--ls-muted)}
-.ls-btools{display:flex;gap:1px;opacity:0;transition:opacity var(--ls-fast)}
-.ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools,.ls-btools.show{opacity:1}
-@media (hover:none){.ls-btools{opacity:1}}
-.ls-btools .ls-icon{width:26px;height:26px}
-.ls-tok{font-family:var(--ls-mono);font-size:10.5px;color:var(--ls-dim);white-space:nowrap}
-.ls-hint{color:var(--ls-dim);font-size:12px;margin:0 0 6px}
-.ls-text{width:100%;min-height:44px;resize:none;overflow:hidden;border:1px solid transparent;border-radius:var(--ls-radius-sm);background:none;padding:6px 8px;margin:0 -8px;width:calc(100% + 16px);line-height:1.6;outline:none;white-space:pre-wrap}
-.ls-text:focus{background:var(--ls-deep);border-color:var(--ls-border)}
-.ls-text::placeholder{color:var(--ls-dim)}
-.ls-input{width:100%;padding:7px 10px;border-radius:var(--ls-radius-sm);border:1px solid var(--ls-border);background:var(--ls-deep);outline:none}
-.ls-input:focus{border-color:var(--ls-primary)}
+.ls-btn.small{padding:4px 9px;font-size:11.5px}
+.ls-icon.armed{color:#fff;background:var(--ls-danger);width:auto;padding:0 8px;font-size:11px}
+.ls-link{border:0;background:none;padding:0;color:var(--ls-primary-text);font-size:12px}
+.ls-link:hover{text-decoration:underline}
+.ls-link.danger{color:var(--ls-danger)}
+.ls-select{background:var(--ls-bg);border:1px solid var(--ls-border);color:var(--ls-text);border-radius:var(--ls-radius-sm);padding:5px 8px;font-size:12px;min-width:0;outline:none;transition:border-color var(--ls-fast)}
+.ls-select:hover{border-color:var(--ls-border-hover)}
+.ls-select:focus{border-color:var(--ls-primary-muted)}
+.ls-input{width:100%;padding:7px 10px;border-radius:var(--ls-radius-sm);border:1px solid var(--ls-border);background:var(--ls-bg);outline:none}
+.ls-input:focus{border-color:var(--ls-primary-muted);box-shadow:0 0 0 2px var(--ls-primary-soft)}
 textarea.ls-input{resize:vertical;min-height:80px;line-height:1.55}
 select.ls-input{padding:6px 8px}
+.ls-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ls-grow{flex:1;min-width:0}
+.ls-meta{display:inline-flex;align-items:center;gap:5px;color:var(--ls-dim);font-size:11.5px;white-space:nowrap}
+.ls-meta b{color:var(--ls-muted);font-weight:600}
+.ls-meta.you{color:var(--ls-primary-text)}
+.ls-meta.doodle{color:var(--ls-doodle)}
+.ls-meta svg{width:13px;height:13px}
+.ls-dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.ls-check{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ls-text)}
+.ls-check.small{font-size:11.5px;color:var(--ls-muted);gap:5px;white-space:nowrap}
+.ls-check input{width:15px;height:15px}
+.ls-info{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;border:1px solid var(--ls-border);color:var(--ls-dim);font-size:10.5px;cursor:help;flex:none}
+.ls-seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--ls-bg);border:1px solid var(--ls-border-soft);flex:none}
+.ls-seg button{border:0;background:none;padding:3px 9px;border-radius:6px;font-size:11.5px;color:var(--ls-muted)}
+.ls-seg button.on{background:var(--ls-raised);color:var(--ls-text);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+
+/* ---------- layout ---------- */
+.ls-main{flex:1;min-height:0;display:flex}
+.ls-pane{flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
+.ls-side{display:none}
+.ls.wide .ls-side{display:flex;flex-direction:column;width:min(440px,36%);flex:none;border-left:1px solid var(--ls-border);min-height:0}
+.ls-toolbar{position:sticky;top:0;z-index:5;flex:none;display:flex;align-items:center;gap:6px;padding:7px 12px;background:var(--ls-bg);border-bottom:1px solid var(--ls-border-soft)}
+.ls.expanded .ls-toolbar{padding:8px max(16px,calc((100% - 760px) / 2))}
+.ls-doc{width:100%;max-width:760px;margin:0 auto;padding:14px 14px 80px}
+.ls.expanded .ls-doc{padding:26px 24px 120px}
+.ls-banner{margin:8px 10px 0;padding:8px 12px;border-radius:var(--ls-radius-sm);background:var(--ls-danger-soft);font-size:12.5px;display:flex;gap:8px;align-items:flex-start}
+.ls-banner button{margin-left:auto}
+
+/* ---------- doc head ---------- */
+.ls-cardhead{display:flex;align-items:flex-start;gap:12px;margin-bottom:8px}
+.ls-cardhead-main{flex:1;min-width:0}
+.ls-avatar{width:52px;height:52px;border-radius:12px;flex:none;background:var(--ls-raised) center/cover no-repeat;border:1px dashed var(--ls-border);display:grid;place-items:center;color:var(--ls-dim);padding:0}
+.ls-avatar.has{border-style:solid}
+.ls-avatar:hover{border-color:var(--ls-primary);color:var(--ls-primary)}
+.ls .ls-title{display:block;width:100%;border:0;background:none;margin:0;padding:2px 0;font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.2;outline:none;color:var(--ls-text)}
+.ls .ls-title::placeholder{color:var(--ls-dim)}
+.ls-byline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:4px 0 16px}
+.ls-cardhead .ls-byline{margin:4px 0 0}
+
+/* ---------- suggestion bar ---------- */
+.ls-waiting{display:flex;align-items:center;gap:10px;padding:9px 12px;margin:6px 0 14px;border-radius:var(--ls-radius);background:var(--ls-doodle-soft);border:1px solid rgba(240,168,104,.35);font-size:12.5px}
+.ls-waiting .ls-doodlemark{color:var(--ls-doodle);display:grid}
+
+/* ---------- blocks ---------- */
+.ls-group{margin:20px 0 6px;display:flex;align-items:center;gap:8px}
+.ls-group h3{margin:0;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--ls-dim);font-weight:700;font-style:normal}
+.ls-group .ls-line{flex:1;height:1px;background:var(--ls-border-soft)}
+.ls-block{position:relative;margin:0 -10px;padding:6px 10px 8px;border-radius:var(--ls-radius);border:1px solid transparent;transition:background var(--ls-fast),border-color var(--ls-fast)}
+.ls-block:hover{background:var(--ls-fill)}
+.ls-block:focus-within{background:var(--ls-fill);border-color:var(--ls-border-soft)}
+.ls-block.by-doodle::before,.ls-block.by-you::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px}
+.ls-block.by-doodle::before{background:var(--ls-doodle)}
+.ls-block.by-you::before{background:var(--ls-primary);opacity:.45}
+.ls-bhead{display:flex;align-items:center;gap:4px;min-height:28px}
+.ls .ls-btitle{flex:1;min-width:0;border:0;background:none;font-size:14.5px;font-weight:650;padding:2px 0;outline:none;color:var(--ls-text)}
+.ls-blabel{flex:1;min-width:0;font-size:12.5px;font-weight:600;color:var(--ls-muted)}
+.ls-btools{display:flex;gap:1px;opacity:0;transition:opacity var(--ls-fast)}
+.ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{opacity:1}
+@media (hover:none){.ls-btools{opacity:1}}
+.ls-btools .ls-icon{width:26px;height:26px}
+.ls-tok{font-family:var(--ls-mono);font-size:10.5px;color:var(--ls-dim);white-space:nowrap;font-style:normal}
+.ls-hint{color:var(--ls-dim);font-size:12px;margin:0 0 6px}
+.ls .ls-text{display:block;width:calc(100% + 16px);min-height:40px;resize:none;overflow:hidden;border:1px solid transparent;border-radius:var(--ls-radius-sm);background:none;padding:6px 8px;margin:0 -8px;line-height:1.6;outline:none;white-space:pre-wrap;color:var(--ls-text)}
+.ls .ls-text:focus{background:var(--ls-bg);border-color:var(--ls-border)}
+.ls .ls-text::placeholder{color:var(--ls-dim)}
 .ls-chip{display:inline-flex;align-items:center;gap:5px;margin-top:4px;padding:3px 10px;border-radius:20px;border:1px solid rgba(240,168,104,.35);background:var(--ls-doodle-soft);color:var(--ls-doodle);font-size:11.5px}
 .ls-chip:hover{filter:brightness(1.12)}
+.ls-chip svg{width:13px;height:13px}
 .ls-chip.quiet{display:none}
 .ls-block:hover .ls-chip.quiet,.ls-block:focus-within .ls-chip.quiet{display:inline-flex}
 @media (hover:none){.ls-chip.quiet{display:none!important}}
-.ls-add{display:flex;align-items:center;gap:6px;width:100%;margin:6px 0;padding:8px 10px;border-radius:var(--ls-radius-sm);border:1px dashed var(--ls-border);background:none;color:var(--ls-muted);font-size:12.5px}
-.ls-add:hover{color:var(--ls-primary);border-color:var(--ls-primary)}
+.ls-add{display:flex;align-items:center;gap:6px;width:100%;margin:6px 0;padding:7px 10px;border-radius:var(--ls-radius-sm);border:1px dashed var(--ls-border);background:none;color:var(--ls-muted);font-size:12.5px}
+.ls-add:hover{color:var(--ls-primary-text);border-color:var(--ls-primary)}
 .ls-details{margin:4px 0}
 .ls-details>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;padding:6px 0;color:var(--ls-muted);font-size:12.5px;font-weight:600}
 .ls-details>summary::-webkit-details-marker{display:none}
-.ls-details>summary::before{content:"›";display:inline-block;transition:transform var(--ls-fast);font-size:15px}
+.ls-details>summary::before{content:"›";display:inline-block;transition:transform var(--ls-fast);font-size:15px;width:10px}
 .ls-details[open]>summary::before{transform:rotate(90deg)}
 
 /* in-field suggestion review */
 .ls-review{margin:4px -8px 0;border-radius:var(--ls-radius-sm);border:1px solid rgba(240,168,104,.4);background:var(--ls-doodle-soft);overflow:hidden}
 .ls-review-strip{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:11.5px;color:var(--ls-doodle);border-bottom:1px solid rgba(240,168,104,.25)}
+.ls-review-strip svg{width:14px;height:14px}
 .ls-review-body{padding:8px 10px;white-space:pre-wrap;line-height:1.6;font-size:13px;max-height:420px;overflow:auto}
 .ls-review-actions{display:flex;gap:6px;flex-wrap:wrap;padding:6px 10px 8px}
-.ls-review textarea{width:100%;min-height:120px;border:0;background:var(--ls-deep);padding:8px 10px;line-height:1.6;outline:none;resize:vertical}
-ins{text-decoration:none;background:var(--ls-success-soft);color:var(--ls-success);border-radius:3px}
-del{background:var(--ls-danger-soft);color:var(--ls-danger);border-radius:3px}
+.ls-review textarea{display:block;width:100%;min-height:120px;border:0;background:var(--ls-bg);padding:8px 10px;line-height:1.6;outline:none;resize:vertical}
+.ls ins{text-decoration:none;background:var(--ls-success-soft);color:var(--ls-success);border-radius:3px}
+.ls del{background:var(--ls-danger-soft);color:var(--ls-danger);border-radius:3px}
 .ls-fold{color:var(--ls-dim);font-style:italic;font-size:11.5px}
 
 /* comments */
@@ -486,102 +507,152 @@ del{background:var(--ls-danger-soft);color:var(--ls-danger);border-radius:3px}
 .ls-cmsg{font-size:12.5px;margin:3px 0}
 .ls-cmsg b{font-size:11.5px}
 .ls-cmsg.doodle b{color:var(--ls-doodle)}
-.ls-cmsg.you b{color:var(--ls-primary)}
-.ls-cform{display:flex;gap:6px;margin-top:6px}
-.ls-cform input{flex:1}
+.ls-cmsg.you b{color:var(--ls-primary-text)}
+.ls-cform{display:flex;gap:6px;margin-top:6px;align-items:center}
+.ls-cform input{flex:1;min-width:0}
 
 /* lore */
-.ls-entry{border:1px solid var(--ls-border-soft);border-radius:var(--ls-radius);background:var(--ls-raised);margin:8px 0;overflow:hidden}
+.ls-entry{border:1px solid var(--ls-border);border-radius:var(--ls-radius);background:var(--ls-raised);margin:8px 0;overflow:hidden;transition:border-color var(--ls-fast)}
+.ls-entry:hover{border-color:var(--ls-border-hover)}
 .ls-entry.disabled{opacity:.6}
-.ls-ehead{display:flex;align-items:center;gap:8px;padding:9px 10px;cursor:pointer}
+.ls-ehead{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;user-select:none}
 .ls-ehead:hover{background:var(--ls-hover)}
 .ls-etitle{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ls-ekeys{display:flex;gap:4px;flex-wrap:wrap;padding:0 10px 9px;margin-top:-4px}
-.ls-key{font-size:11px;padding:1px 7px;border-radius:10px;background:var(--ls-primary-soft);color:var(--ls-primary)}
+.ls-ekeys{display:flex;gap:4px;flex-wrap:wrap;padding:0 10px 9px;margin-top:-3px}
+.ls-key{font-size:11px;padding:1px 7px;border-radius:10px;background:var(--ls-primary-soft);color:var(--ls-primary-text)}
 .ls-status{font-size:10.5px;padding:1px 7px;border-radius:10px;border:1px solid var(--ls-border);color:var(--ls-muted);white-space:nowrap}
 .ls-status.const{border-color:var(--ls-success);color:var(--ls-success)}
 .ls-ebody{padding:4px 12px 12px;border-top:1px solid var(--ls-border-soft)}
-.ls-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 10px;margin:8px 0}
+.ls-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px 10px;margin:8px 0}
 .ls-field{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--ls-muted)}
-.ls-check{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ls-text)}
-.ls-check input{accent-color:var(--ls-primary);width:15px;height:15px}
-.ls-menu{position:absolute;z-index:30;min-width:200px;padding:5px;border-radius:var(--ls-radius);background:var(--ls-raised);border:1px solid var(--ls-border);box-shadow:0 12px 30px rgba(0,0,0,.35)}
+.ls-menu{position:absolute;z-index:30;min-width:210px;padding:5px;border-radius:var(--ls-radius);background:var(--ls-raised);border:1px solid var(--ls-border);box-shadow:0 12px 30px rgba(0,0,0,.35)}
 .ls-menu button{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:0;border-radius:var(--ls-radius-sm);background:none;text-align:left;font-size:12.5px}
 .ls-menu button:hover{background:var(--ls-hover)}
 .ls-menu hr{border:0;border-top:1px solid var(--ls-border-soft);margin:4px}
 
 /* output */
 .ls-outline{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px}
+.ls-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:20px;border:1px solid var(--ls-border-soft);background:none;color:var(--ls-muted);font-size:11.5px}
+.ls-pill:hover{color:var(--ls-text);border-color:var(--ls-border)}
 .ls-oblock{margin:0 0 22px}
-.ls-oblock h2{font-size:17px;margin:0 0 6px;display:flex;align-items:center;gap:8px}
-.ls-oblock h2 .ls-tok{font-weight:400}
+.ls-oblock h2{font-size:16px;margin:0 0 6px;display:flex;align-items:center;gap:8px}
 .ls-otext{white-space:pre-wrap;line-height:1.65;font-size:13.5px;padding:12px 14px;border-radius:var(--ls-radius);background:var(--ls-raised);border:1px solid var(--ls-border-soft);overflow-wrap:anywhere}
 .ls-otext.mono{font-family:var(--ls-mono);font-size:12.3px}
 .ls-empty{color:var(--ls-dim);font-style:italic}
-.ls-callout{display:flex;gap:10px;padding:11px 13px;margin:0 0 16px;border-radius:var(--ls-radius);background:var(--ls-primary-soft);font-size:12.5px}
+.ls-callout{display:flex;gap:10px;padding:10px 12px;margin:0 0 16px;border-radius:var(--ls-radius);background:var(--ls-primary-soft);font-size:12.5px}
 .ls-callout.warn{background:var(--ls-doodle-soft)}
+.ls-card{border:1px solid var(--ls-border);border-radius:var(--ls-radius);background:var(--ls-raised);padding:10px 12px;margin:6px 0}
+.ls-card h4{margin:0 0 4px;font-size:12.5px}
 
-/* doodle */
-.ls-dd{display:flex;flex-direction:column;height:100%;min-height:0}
-.ls-ddbar{flex:none;display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--ls-border-soft)}
-.ls-ddbar select{flex:1;min-width:0}
-.ls-ddsub{flex:none;display:flex;gap:6px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--ls-border-soft);font-size:11.5px;color:var(--ls-muted);align-items:center}
-.ls-thread-list{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 6px;overscroll-behavior:contain}
-.ls-msg{margin:0 0 14px;display:flex;gap:8px}
-.ls-msg.user{justify-content:flex-end}
-.ls-msg.user .ls-bubble{background:var(--ls-primary-soft);border-radius:14px 14px 4px 14px;max-width:85%;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.ls-ddface{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--ls-doodle-soft);color:var(--ls-doodle)}
-.ls-dbody{flex:1;min-width:0}
-.ls-dname{font-size:11.5px;font-weight:700;color:var(--ls-doodle);margin-bottom:2px;display:flex;gap:8px;align-items:center}
-.ls-dtext p{margin:0 0 6px}
-.ls-dtext ul,.ls-dtext ol{margin:2px 0 6px;padding-left:20px}
-.ls-dtext code{font-family:var(--ls-mono);font-size:12px;background:var(--ls-raised);padding:1px 4px;border-radius:4px}
+/* ---------- doodle (LumiAgent-style chat) ---------- */
+.ls-dd{display:flex;flex-direction:column;height:100%;min-height:0;flex:1}
+.ls-ddhead{flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 12px;background:var(--ls-raised);border-bottom:1px solid var(--ls-border)}
+.ls-pane .ls-ddhead{background:var(--ls-bg)}
+.ls-ddrow{display:flex;align-items:center;gap:6px;min-width:0}
+.ls-ddrow.wrap{flex-wrap:wrap}
+.ls-ddmark{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--ls-doodle-soft);color:var(--ls-doodle);flex:none}
+.ls-ddmark svg{width:24px;height:24px}
+.ls-ddmark.sm{width:28px;height:28px}
+.ls-ddmark.sm svg{width:17px;height:17px}
+.ls-chipmeta{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 8px;border-radius:12px;border:1px solid var(--ls-border-soft);font-size:11px;color:var(--ls-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ls-chipmeta svg{width:12px;height:12px}
+.ls-chipmeta.on{color:var(--ls-primary-text)}
+.ls-chipmeta.doodle{color:var(--ls-doodle);border-color:rgba(240,168,104,.3)}
+.ls-x{display:inline-grid;place-items:center;border:0;background:none;padding:0;color:inherit;opacity:.7}
+.ls-x:hover{opacity:1}
+.ls-x svg{width:12px;height:12px}
+.ls-thread-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:20px 14px;overscroll-behavior:contain;display:flex;flex-direction:column}
+.ls-thread-list>*{flex:none;width:100%;max-width:760px;min-width:0;margin-left:auto;margin-right:auto}
+.ls-thread-list>*+*{margin-top:18px}
+.ls-msg{display:flex;flex-direction:column;gap:6px}
+.ls-msg.user{align-items:flex-end}
+.ls-msg.doodle{align-items:stretch}
+.ls-bubble{background:var(--ls-raised);border:1px solid var(--ls-border-soft);border-radius:var(--ls-radius-lg);padding:9px 13px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:13.5px}
+.ls-msg-meta{font-size:10.5px;color:var(--ls-dim);letter-spacing:.02em;padding:0 2px}
+.ls-msg-meta b{color:var(--ls-doodle);font-weight:700}
+.ls-msg-foot{display:flex;align-items:center;gap:6px;min-height:24px}
+.ls-msg.doodle .ls-msg-foot{margin-top:-4px}
+.ls-msg-actions{display:flex;gap:2px;opacity:0;transition:opacity var(--ls-fast)}
+.ls-msg:hover .ls-msg-actions,.ls-msg-actions:focus-within{opacity:1}
+@media (hover:none){.ls-msg-actions{opacity:.7}}
+.ls-dtext{line-height:1.65;font-size:13.5px;overflow-wrap:anywhere}
+.ls-dtext p{margin:0 0 8px;white-space:pre-wrap}
+.ls-dtext p:last-child{margin-bottom:0}
+.ls-dtext ul,.ls-dtext ol{margin:4px 0 8px 20px;padding:0}
+.ls-dtext li{margin:2px 0}
+.ls-dtext code{font-family:var(--ls-mono);font-size:.88em;background:var(--lumiverse-fill,var(--ls-hover));border:1px solid var(--ls-border-soft);padding:1px 5px;border-radius:var(--ls-radius-sm);color:var(--ls-primary-text)}
+.ls-dtext em{color:var(--lumiverse-prose-italic,var(--ls-muted))}
 .ls-md-h{font-weight:700}
-.ls-tools{display:flex;flex-direction:column;gap:3px;margin:6px 0}
-.ls-toolev{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ls-muted)}
-.ls-toolev .ls-dot{width:6px;height:6px}
+.ls-reasoning{background:var(--ls-fill);border-left:2px solid var(--ls-border);border-radius:0 var(--ls-radius-sm) var(--ls-radius-sm) 0;padding:5px 10px;color:var(--ls-muted);font-size:12px}
+.ls-reasoning-toggle{display:flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:inherit;font-style:italic;font-size:12px}
+.ls-reasoning-body{margin-top:6px;white-space:pre-wrap;max-height:260px;overflow:auto}
+.ls-caret{display:inline-grid;transition:transform var(--ls-fast);transform:rotate(-90deg)}
+.ls-caret.open{transform:none}
+.ls-caret svg{width:13px;height:13px}
+.ls-toolcard{border:1px solid var(--ls-border);border-radius:var(--ls-radius);background:var(--ls-raised);overflow:hidden;font-size:12.5px;transition:border-color var(--ls-fast)}
+.ls-toolcard:hover{border-color:var(--ls-border-hover)}
+.ls-toolcard.attn{border-color:rgba(240,168,104,.5)}
+.ls-toolhead{display:flex;align-items:center;gap:8px;width:100%;padding:7px 11px;border:0;background:none;text-align:left;color:var(--ls-text)}
+.ls-toolhead:not(.static):hover{background:var(--ls-hover)}
+.ls-toolhead>svg{color:var(--ls-doodle)}
+.ls-toolcard.is-done .ls-caret{color:var(--ls-primary)}
+.ls-toolcard.is-waiting .ls-caret{color:var(--ls-doodle)}
+.ls-toolcard.is-error .ls-caret{color:var(--ls-danger)}
+.ls-toolpeek{color:var(--ls-dim);font-size:11.5px;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ls-toolbody{padding:8px 11px 10px;border-top:1px solid var(--ls-border-soft);display:flex;flex-direction:column;gap:4px}
+.ls-toolhead.static+.ls-toolbody{border-top:0;padding-top:0}
+.ls-toolev{display:flex;align-items:center;gap:7px;font-size:12px}
+.ls-toolev span:last-child{color:var(--ls-text)}
 .ls-toolev.done{color:var(--ls-success)}
 .ls-toolev.proposed{color:var(--ls-doodle)}
 .ls-toolev.denied,.ls-toolev.error{color:var(--ls-danger)}
-.ls-toolev span{color:var(--ls-text)}
-.ls-reason{font-size:12px;color:var(--ls-dim);margin:4px 0}
-.ls-reason pre{white-space:pre-wrap;font-family:inherit;margin:4px 0 0;max-height:220px;overflow:auto}
-.ls-err{color:var(--ls-danger);font-size:12px;margin-top:4px}
-.ls-typing{display:inline-flex;gap:3px;padding:4px 0}
-.ls-typing i{width:6px;height:6px;border-radius:50%;background:var(--ls-doodle);animation:ls-bounce 1s infinite}
-.ls-typing i:nth-child(2){animation-delay:.15s}.ls-typing i:nth-child(3){animation-delay:.3s}
-@keyframes ls-bounce{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
-.ls-card{border:1px solid var(--ls-border);border-radius:var(--ls-radius);background:var(--ls-raised);padding:10px 12px;margin:6px 0}
-.ls-card h4{margin:0 0 4px;font-size:12.5px}
+.ls-askhead{font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--ls-dim);margin-top:4px}
+.ls-askq{font-weight:600;font-size:13px}
 .ls-opts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
-.ls-opt{padding:5px 11px;border-radius:20px;border:1px solid var(--ls-border);background:none;font-size:12.5px}
-.ls-opt.on{background:var(--ls-primary);border-color:var(--ls-primary);color:var(--ls-on-primary)}
-.ls-atts{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.ls-opt{padding:4px 11px;border-radius:20px;border:1px solid var(--ls-border);background:none;font-size:12.5px}
+.ls-opt:hover:not(:disabled){border-color:var(--ls-border-hover);background:var(--ls-hover)}
+.ls-opt.on{background:var(--ls-primary);border-color:var(--ls-primary);color:var(--lumiverse-primary-contrast,var(--ls-text))}
+.ls-thinking{display:inline-flex;align-items:baseline;gap:2px;color:var(--ls-muted);font-size:12.5px;font-style:italic;padding:2px 0;user-select:none}
+.ls-thinking-word{background:linear-gradient(90deg,var(--ls-muted) 0%,var(--ls-doodle) 50%,var(--ls-muted) 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ls-shimmer 3.2s linear infinite}
+@keyframes ls-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.ls-thinking-dots{display:inline-flex;gap:1px}
+.ls-thinking-dots>span{animation:ls-dot 1.4s ease-in-out infinite}
+.ls-thinking-dots>span:nth-child(2){animation-delay:.18s}.ls-thinking-dots>span:nth-child(3){animation-delay:.36s}
+@keyframes ls-dot{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-2px)}}
+.ls-err{color:var(--ls-danger);font-size:12px}
+.ls-atts{display:flex;flex-wrap:wrap;gap:5px}
+.ls-msg.user .ls-atts{justify-content:flex-end}
 .ls-att{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;padding:2px 8px;border-radius:12px;background:var(--ls-raised);border:1px solid var(--ls-border-soft);max-width:220px}
 .ls-att span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ls-att img{width:18px;height:18px;border-radius:4px;object-fit:cover}
-.ls-composer{flex:none;border-top:1px solid var(--ls-border-soft);padding:8px 10px 10px;background:var(--ls-bg)}
-.ls-cbox{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--ls-border);border-radius:14px;background:var(--ls-deep);padding:6px 6px 6px 10px}
-.ls-cbox:focus-within{border-color:var(--ls-primary)}
-.ls-cbox textarea{flex:1;border:0;background:none;outline:none;resize:none;max-height:220px;min-height:22px;line-height:1.5;padding:3px 0}
-.ls-send{width:32px;height:32px;border-radius:50%;border:0;background:var(--ls-primary);color:var(--ls-on-primary);display:grid;place-items:center;flex:none}
-.ls-send:disabled{opacity:.4}
+.ls-att svg{width:13px;height:13px}
+.ls-composer{flex:none;border-top:1px solid var(--ls-border);background:var(--ls-bg);padding:10px 12px 10px}
+.ls-composer-inner{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:6px}
+.ls-cbox{display:flex;align-items:flex-end;gap:4px;background:var(--ls-raised);border:1px solid var(--ls-border);border-radius:var(--ls-radius-xl);padding:4px 4px 4px 14px;transition:border-color var(--ls-fast),box-shadow var(--ls-fast)}
+.ls-cbox:focus-within{border-color:var(--ls-primary-muted);box-shadow:0 0 0 3px var(--ls-primary-soft)}
+.ls-cbox textarea{flex:1;min-width:0;border:0;background:none;outline:none;resize:none;max-height:180px;min-height:24px;line-height:1.5;padding:7px 0;font-size:13.5px}
+.ls-cbox textarea::placeholder{color:var(--ls-dim)}
+.ls-send{width:32px;height:32px;border-radius:50%;border:0;background:var(--ls-primary);color:var(--lumiverse-primary-contrast,#fff);display:grid;place-items:center;flex:none}
+.ls-send:hover{filter:brightness(1.08)}
 .ls-send.stop{background:var(--ls-danger);color:#fff}
-.ls-ddempty{text-align:center;color:var(--ls-muted);padding:30px 14px}
-.ls-ddempty .ls-ddface{width:56px;height:56px;margin:0 auto 10px}
-.ls-ddempty .ls-ddface svg{width:30px;height:30px}
-.ls-suggests{display:flex;flex-direction:column;gap:6px;margin-top:14px;align-items:center}
-.ls-usage{font-family:var(--ls-mono);font-size:10px;color:var(--ls-dim)}
+.ls-chint{display:flex;justify-content:space-between;gap:8px;color:var(--ls-dim);font-size:10px;padding:0 6px}
+.ls-ddempty{text-align:center;color:var(--ls-muted);padding:24px 6px;margin-top:auto!important;margin-bottom:auto}
+.ls-ddempty .ls-ddmark{margin:0 auto 10px}
+.ls-ddempty h3{margin:0 0 6px;color:var(--ls-text);font-size:15px}
+.ls-ddempty p{margin:0 auto;max-width:360px;font-size:12.5px}
+.ls-suggests{display:flex;flex-direction:column;gap:6px;margin:16px auto 0;max-width:380px}
+.ls-suggest{border:1px solid var(--ls-border);background:var(--ls-raised);border-radius:var(--ls-radius);padding:8px 12px;text-align:left;font-size:12.5px;color:var(--ls-text)}
+.ls-suggest:hover{border-color:var(--ls-border-hover);background:var(--ls-hover)}
 
-/* history */
-.ls-hfilters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+/* ---------- history ---------- */
 .ls-hday{margin:18px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ls-dim);font-weight:700}
-.ls-hrow{border-radius:var(--ls-radius-sm);padding:7px 8px;margin:0 -8px}
+.ls-hrow{border-radius:var(--ls-radius-sm);padding:6px 8px;margin:0 -8px}
 .ls-hrow:hover{background:var(--ls-hover)}
 .ls-hrow.reverted .ls-hlabel{text-decoration:line-through;color:var(--ls-dim)}
 .ls-hmain{display:flex;align-items:center;gap:8px;cursor:pointer}
-.ls-hwho{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:10px;font-weight:700}
-.ls-hwho.you{background:var(--ls-primary-soft);color:var(--ls-primary)}
+.ls-hwho{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:10px;font-weight:700;font-style:normal}
+.ls-hwho svg{width:13px;height:13px}
+.ls-hwho.you{background:var(--ls-primary-soft);color:var(--ls-primary-text)}
 .ls-hwho.doodle{background:var(--ls-doodle-soft);color:var(--ls-doodle)}
 .ls-hwho.system{background:var(--ls-raised);color:var(--ls-muted)}
 .ls-hlabel{flex:1;min-width:0;font-size:12.5px}
@@ -590,49 +661,63 @@ del{background:var(--ls-danger-soft);color:var(--ls-danger);border-radius:3px}
 .ls-seen{display:flex;align-items:center;gap:8px;margin:8px 0;color:var(--ls-doodle);font-size:11px}
 .ls-seen::before,.ls-seen::after{content:"";flex:1;height:1px;background:rgba(240,168,104,.4)}
 
-/* overlays */
+/* ---------- overlays ---------- */
 .ls-overlay{position:absolute;inset:0;z-index:40;background:var(--ls-bg);display:flex;flex-direction:column}
-.ls-ohead{flex:none;display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--ls-border)}
-.ls-ohead h2{margin:0;font-size:15px;flex:1}
+.ls-ohead{flex:none;display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--ls-raised);border-bottom:1px solid var(--ls-border)}
+.ls-ohead h2{margin:0;font-size:14.5px;flex:1}
 .ls-obody{flex:1;min-height:0;overflow-y:auto;padding:14px}
 .ls-obody .ls-inner{max-width:760px;margin:0 auto}
-.ls-ofoot{flex:none;display:flex;gap:8px;justify-content:flex-end;padding:10px 12px;border-top:1px solid var(--ls-border)}
-.ls-set{margin:0 0 22px}
-.ls-set>h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ls-dim);margin:0 0 8px}
+.ls-ofoot{flex:none;display:flex;gap:8px;justify-content:flex-end;padding:9px 12px;border-top:1px solid var(--ls-border);background:var(--ls-raised)}
+.ls-set{margin:0 0 14px}
+.ls-set>h3{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ls-dim);margin:0 0 8px}
 .ls-set .ls-field{margin-bottom:10px}
 .ls-sub{color:var(--ls-dim);font-size:11.5px}
-.ls-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;margin-top:12px}
+.ls-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px;margin-top:12px}
 .ls-pick{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border-radius:var(--ls-radius);border:1px solid var(--ls-border-soft);background:var(--ls-raised);text-align:center;font-size:12px}
 .ls-pick:hover{border-color:var(--ls-primary)}
-.ls-pick.on{border-color:var(--ls-primary);background:var(--ls-primary-soft)}
-.ls-pick img,.ls-pick .ls-noimg{width:64px;height:64px;border-radius:12px;object-fit:cover;background:var(--ls-deep)}
+.ls-pick img{width:60px;height:60px;border-radius:12px;object-fit:cover;background:var(--ls-deep)}
 .ls-list{display:flex;flex-direction:column;gap:4px}
-.ls-litem{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--ls-radius-sm);border:1px solid var(--ls-border-soft);background:var(--ls-raised);text-align:left;width:100%}
-.ls-litem:hover{border-color:var(--ls-border)}
+.ls-litem{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--ls-radius-sm);border:1px solid var(--ls-border-soft);background:var(--ls-raised);text-align:left;width:100%}
+.ls-litem:hover{border-color:var(--ls-border-hover)}
 .ls-litem.on{border-color:var(--ls-primary)}
-.ls-litem .ls-lmain{flex:1;min-width:0}
+.ls-litem:disabled{opacity:.45}
+.ls-litem .ls-lmain{flex:1;min-width:0;display:flex;flex-direction:column}
 .ls-litem .ls-lname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ls-afield{border:1px solid var(--ls-border-soft);border-radius:var(--ls-radius-sm);margin:6px 0;overflow:hidden}
 .ls-afield>summary{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;list-style:none}
 .ls-afield>summary::-webkit-details-marker{display:none}
 .ls-afield .ls-hdiff{margin:0;border-radius:0}
-.ls-tag{font-size:10.5px;padding:1px 7px;border-radius:10px;background:var(--ls-raised);border:1px solid var(--ls-border);color:var(--ls-muted)}
+.ls-tag{font-size:10.5px;padding:1px 7px;border-radius:10px;border:1px solid var(--ls-border);color:var(--ls-muted)}
 .ls-tag.new{color:var(--ls-success);border-color:var(--ls-success)}
 .ls-tag.chg{color:var(--ls-doodle);border-color:var(--ls-doodle)}
 .ls-tag.warn{color:var(--ls-danger);border-color:var(--ls-danger)}
 .ls-pre{white-space:pre-wrap;font-family:var(--ls-mono);font-size:12px;line-height:1.55;background:var(--ls-deep);padding:12px;border-radius:var(--ls-radius-sm)}
 
-.ls-toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%) translateY(10px);z-index:60;max-width:calc(100% - 24px);padding:9px 14px;border-radius:12px;background:var(--ls-raised);border:1px solid var(--ls-border);box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
+.ls-toast{position:absolute;left:50%;bottom:76px;transform:translateX(-50%) translateY(10px);z-index:60;max-width:calc(100% - 24px);padding:8px 14px;border-radius:12px;background:var(--ls-raised);border:1px solid var(--ls-border);box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
 .ls-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .ls-toast.bad{border-color:var(--ls-danger)}
 
-@container (max-width:420px){
-  .ls-title{font-size:22px}
+/* ---------- narrow drawer ---------- */
+@container ls (max-width:430px){
+  .ls .ls-title{font-size:20px}
   .ls-projsub{display:none}
-  .ls-tab{padding:8px 8px 9px}
+  .ls-tab{padding:7px 8px 8px}
   .ls-tab .ls-tablabel{display:none}
   .ls-tab.on .ls-tablabel{display:inline}
+  .ls-doc{padding:12px 12px 70px}
+  .ls-avatar{width:44px;height:44px;border-radius:10px}
+  .ls-toolbar{padding:6px 10px}
+  .ls-thread-list{padding:16px 10px}
+  .ls-composer{padding:8px 8px}
 }
+@container ls (max-width:320px){
+  .ls-toolbar .ls-lbl{display:none}
+  .ls-toolbar .ls-meta{display:none}
+  .ls-cardhead{gap:8px}
+  .ls-avatar{width:38px;height:38px}
+  .ls-chint span:last-child{display:none}
+}
+@media (prefers-reduced-motion:reduce){.ls *{animation:none!important;transition:none!important}}
 `;
 // node_modules/diff/libesm/diff/base.js
 class Diff {
@@ -1171,15 +1256,13 @@ function md(text) {
       out.push(`<p class="ls-md-h">${inline(h[1])}</p>`);
       continue;
     }
-    if (!line.trim()) {
-      out.push("<br>");
+    if (!line.trim())
       continue;
-    }
     out.push(`<p>${inline(line)}</p>`);
   }
   if (list)
     out.push(`</${list}>`);
-  return out.join("").replace(/(<br>){2,}/g, "<br>");
+  return out.join("");
 }
 function bytesToBase64(bytes) {
   let s = "";
@@ -1241,9 +1324,8 @@ function setup(ctx) {
     shortName: "Sheet",
     iconSvg: I.logo
   });
-  const root = document.createElement("div");
-  root.className = "ls";
-  tab.root.appendChild(root);
+  const root = tab.root;
+  root.classList.add("ls");
   const toastEl = document.createElement("div");
   toastEl.className = "ls-toast";
   toastEl.setAttribute("role", "status");
@@ -1279,6 +1361,8 @@ function setup(ctx) {
     menu: null,
     storageUsed: null,
     askPicks: new Map,
+    openTools: new Set,
+    openReasoning: new Set,
     error: ""
   };
   const send = (m) => ctx.sendToBackend(m);
@@ -1622,34 +1706,33 @@ function setup(ctx) {
     const budget = S.settings?.tokenBudget;
     const hints = new Map((fmt?.sections ?? []).map((s) => [s.title.trim().toLowerCase(), s.hint]));
     const props = p.proposals.filter((x) => !x.target.startsWith("lore:"));
-    let html = `<div class="ls-doc">
-      <div class="ls-cardbar">
-        <button class="ls-avatar${p.avatar ? " has" : ""}" data-act="pick-avatar" title="${p.avatar ? "Change avatar" : "Add an avatar image"}" ${p.avatar ? `style="background-image:url('${p.avatar.replace(/'/g, "%27")}')"` : ""}>${p.avatar ? "" : I.image}</button>
-        <div style="min-width:0;flex:1">
-          <div class="ls-row" style="gap:6px">
-            ${p.mode === "edit" && p.characterId ? `<span class="ls-mode">${I.link} Editing <b>${esc(p.characterName || p.card.name)}</b></span>
-                 <button class="ls-btn small ghost" data-act="open-picker" data-mode="edit">Change card</button>
-                 ${armBtn("unlink", "Make it a new card", "unlink-character", "", "ls-btn small ghost")}` : `<span class="ls-mode">${I.plus} <b>New card</b></span>
-                 <button class="ls-btn small ghost" data-act="open-picker" data-mode="edit">Load a library card</button>`}
-          </div>
-          ${p.avatar ? `<div class="ls-row" style="margin-top:4px"><button class="ls-btn small ghost" data-act="remove-avatar">Remove avatar</button></div>` : ""}
-        </div>
-      </div>
-      <input class="ls-title" data-fkey="card:name" data-target="card:name" value="${esc(p.card.name)}" placeholder="Character name">
-      <div class="ls-byline">
-        <select class="ls-pill" data-change="format" title="Format">${S.formats.filter((f) => f.enabled || f.id === p.formatId).map((f) => `<option value="${esc(f.id)}"${f.id === p.formatId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
-        <span class="ls-pill" title="Estimated tokens in the finished card" data-role="total-tok">~${fmtTok(total)} tokens${budget ? ` / ${fmtTok(budget)}` : ""}</span>
-        ${last ? `<span class="ls-pill ${last.author}"><span class="ls-dot"></span>${last.author === "doodle" ? "Doodle" : last.author === "you" ? "You" : "LumiSheet"} · ${timeAgo(last.ts)}</span>` : ""}
+    const avatarStyle = p.avatar ? `style="background-image:url('${p.avatar.replace(/'/g, "%27")}')"` : "";
+    let html = `<div class="ls-toolbar">
+        <select class="ls-select" data-change="format" title="Card format">${S.formats.filter((f) => f.enabled || f.id === p.formatId).map((f) => `<option value="${esc(f.id)}"${f.id === p.formatId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
+        <span class="ls-meta" title="Estimated tokens in the finished card" data-role="total-tok">~${fmtTok(total)} tokens${budget ? ` / ${fmtTok(budget)}` : ""}</span>
         <span class="ls-grow"></span>
-        <button class="ls-btn small primary" data-act="open-apply">${I.apply} Apply</button>
+        <button class="ls-btn small primary" data-act="open-apply" title="Save this card to your Lumiverse library">${I.apply}<span class="ls-lbl">Apply</span></button>
+      </div>
+      <div class="ls-doc">
+      <div class="ls-cardhead">
+        <button class="ls-avatar${p.avatar ? " has" : ""}" data-act="pick-avatar" title="${p.avatar ? "Change avatar" : "Add an avatar image"}" ${avatarStyle}>${p.avatar ? "" : I.image}</button>
+        <div class="ls-cardhead-main">
+          <input class="ls-title" data-fkey="card:name" data-target="card:name" value="${esc(p.card.name)}" placeholder="Character name">
+          <div class="ls-byline">
+            ${p.mode === "edit" && p.characterId ? `<span class="ls-meta">${I.link} Editing <b>${esc(p.characterName || p.card.name)}</b></span>
+                 <button class="ls-link" data-act="open-picker" data-mode="edit">Change</button>
+                 ${S.armed === "unlink" ? `<button class="ls-link danger" data-act="unlink-character">Sure? Make it a new card</button>` : `<button class="ls-link" data-act="arm" data-arm="unlink">Make it new</button>`}` : `<span class="ls-meta">${I.plus} New card</span>
+                 <button class="ls-link" data-act="open-picker" data-mode="edit">Load from library</button>`}
+            ${p.avatar ? `<button class="ls-link" data-act="remove-avatar">Remove avatar</button>` : ""}
+            ${last ? `<span class="ls-meta ${last.author}"><span class="ls-dot"></span>${last.author === "doodle" ? "Doodle" : last.author === "you" ? "You" : "LumiSheet"} · ${timeAgo(last.ts)}</span>` : ""}
+          </div>
+        </div>
       </div>`;
     if (props.length) {
       html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> suggestion${props.length === 1 ? "" : "s"} waiting in the fields below.</span>
         <button class="ls-btn small" data-act="jump-proposal">Show</button><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="sheet">Keep all</button></div>`;
     }
-    html += group("Description", `<span class="ls-seg"><button class="${p.descriptionMode === "sections" ? "on" : ""}" data-act="desc-mode" data-mode="sections">Sections</button><button class="${p.descriptionMode === "raw" ? "on" : ""}" data-act="desc-mode" data-mode="raw">Raw text</button></span>`);
-    if (fmt)
-      html += `<p class="ls-hint">${esc(fmt.name)}: ${esc(fmt.doodleNote)}</p>`;
+    html += group("Description", `${fmt ? `<span class="ls-info" title="${esc(fmt.name)}: ${esc(fmt.doodleNote)}">?</span>` : ""}<span class="ls-seg"><button class="${p.descriptionMode === "sections" ? "on" : ""}" data-act="desc-mode" data-mode="sections">Sections</button><button class="${p.descriptionMode === "raw" ? "on" : ""}" data-act="desc-mode" data-mode="raw">Raw text</button></span>`);
     if (p.descriptionMode === "raw") {
       html += textBlock(p, "project:raw", { label: "Description", placeholder: "Paste or write the whole description here.", minRows: 6, tools: `<button class="ls-btn small ghost" data-act="split-raw" title="Split by its tags or headers">Sort into sections</button>` }, authors);
     } else {
@@ -1689,14 +1772,17 @@ function setup(ctx) {
   }
   function loreTab(p) {
     const authors = lastAuthors();
-    let html = `<div class="ls-doc">
+    let html = `<div class="ls-toolbar">
+        <button class="ls-btn small" data-act="open-books" title="Load a lorebook from your library">${I.folder}<span class="ls-lbl">Load</span></button>
+        <label class="ls-check small" title="Attach this lorebook to the character when applying"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? "checked" : ""}> Attach</label>
+        <span class="ls-meta">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? "y" : "ies"} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))}</span>
+        <span class="ls-grow"></span>
+        <button class="ls-btn small primary" data-act="open-apply">${I.apply}<span class="ls-lbl">Apply</span></button>
+      </div>
+      <div class="ls-doc">
       <input class="ls-title" data-fkey="lorebook:name" data-target="lorebook:name" value="${esc(p.lore.name)}" placeholder="${esc((p.card.name || p.name) + " lore")}">
       <div class="ls-byline">
-        ${p.lore.worldBookId ? `<span class="ls-pill">${I.link} Synced with a library lorebook</span>${armBtn("detach", "Detach", "unlink-lorebook", "", "ls-btn small ghost")}` : `<span class="ls-pill">${I.plus} Makes a new lorebook on apply</span>`}
-        <button class="ls-btn small ghost" data-act="open-books">${I.folder} Load from library</button>
-        <label class="ls-check" style="font-size:12px"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? "checked" : ""}> Attach to the character</label>
-        <span class="ls-grow"></span>
-        <span class="ls-pill">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? "y" : "ies"} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))} tokens</span>
+        ${p.lore.worldBookId ? `<span class="ls-meta">${I.link} Synced with a library lorebook</span>${S.armed === "detach" ? `<button class="ls-link danger" data-act="unlink-lorebook">Sure? Detach</button>` : `<button class="ls-link" data-act="arm" data-arm="detach">Detach</button>`}` : `<span class="ls-meta">${I.plus} A new lorebook is made when you apply</span>`}
       </div>`;
     const props = p.proposals.filter((x) => x.target.startsWith("lore:"));
     if (props.length)
@@ -1755,16 +1841,18 @@ function setup(ctx) {
     const blocks = COMPILED_LABELS.filter(([k]) => k !== "name").map(([k, label]) => ({ k, label, text: compiledValue(c, k) })).filter((b) => b.text.trim());
     const total = blocks.reduce((n, b) => n + estTokens(b.text), 0);
     const loreTok = p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0);
-    let html = `<div class="ls-doc">
-      <h1 class="ls-title" style="margin:0">${esc(c.name || p.name)}</h1>
-      <div class="ls-byline">
-        <span class="ls-pill">${esc(fmt?.name ?? p.formatId)}</span>
-        <span class="ls-pill">~${fmtTok(total)} tokens${loreTok ? ` + ${fmtTok(loreTok)} lore` : ""}</span>
-        ${p.lastApplied ? `<span class="ls-pill you"><span class="ls-dot"></span>Applied ${timeAgo(p.lastApplied.at)}</span>` : '<span class="ls-pill">Not applied yet</span>'}
+    let html = `<div class="ls-toolbar">
+        <button class="ls-btn small" data-act="copy-all">${I.copy}<span class="ls-lbl">Copy</span></button>
+        <button class="ls-btn small" data-act="open-export">${I.download}<span class="ls-lbl">Export</span></button>
         <span class="ls-grow"></span>
-        <button class="ls-btn small" data-act="copy-all">${I.copy} Copy</button>
-        <button class="ls-btn small" data-act="open-export">${I.download} Export</button>
-        <button class="ls-btn small primary" data-act="open-apply">${I.apply} Apply</button>
+        <button class="ls-btn small primary" data-act="open-apply">${I.apply}<span class="ls-lbl">Apply</span></button>
+      </div>
+      <div class="ls-doc">
+      <h1 class="ls-title">${esc(c.name || p.name)}</h1>
+      <div class="ls-byline">
+        <span class="ls-meta">${esc(fmt?.name ?? p.formatId)}</span>
+        <span class="ls-meta">~${fmtTok(total)} tokens${loreTok ? ` + ${fmtTok(loreTok)} lore` : ""}</span>
+        <span class="ls-meta ${p.lastApplied ? "you" : ""}">${p.lastApplied ? `<span class="ls-dot"></span>Applied ${timeAgo(p.lastApplied.at)}` : "Not applied yet"}</span>
       </div>`;
     if (p.proposals.length)
       html += `<div class="ls-callout warn">${I.paw}<div>${p.proposals.length} suggestion${p.proposals.length === 1 ? " is" : "s are"} not kept yet. This page shows the text as it is now.</div></div>`;
@@ -1799,13 +1887,13 @@ function setup(ctx) {
     const q = S.hSearch.trim().toLowerCase();
     const list = [...S.history].reverse().filter((c) => (S.hFilter === "all" || (S.hFilter === "apply" ? c.kind === "apply" : c.author === S.hFilter)) && (!q || c.label.toLowerCase().includes(q) || c.before.toLowerCase().includes(q) || c.after.toLowerCase().includes(q)));
     const seenAt = S.session?.lastSeenChange?.[p.id] ?? 0;
-    let html = `<div class="ls-doc">
-      <h1 class="ls-title" style="margin:0">History</h1>
-      <div class="ls-byline"><span class="ls-pill">${S.history.length} change${S.history.length === 1 ? "" : "s"}</span><span>Every edit by you and Doodle, newest first. Undo anything.</span></div>
-      <div class="ls-hfilters">
+    let html = `<div class="ls-toolbar">
         <span class="ls-seg">${["all", "you", "doodle", "apply"].map((f) => `<button class="${S.hFilter === f ? "on" : ""}" data-act="hfilter" data-f="${f}">${f === "all" ? "All" : f === "you" ? "You" : f === "doodle" ? "Doodle" : "Applied"}</button>`).join("")}</span>
-        <input class="ls-input" style="flex:1;min-width:140px" data-fkey="hsearch" data-role="hsearch" placeholder="Search changes…" value="${esc(S.hSearch)}">
-      </div>`;
+        <input class="ls-select" style="flex:1;min-width:90px" data-fkey="hsearch" data-role="hsearch" placeholder="Search…" value="${esc(S.hSearch)}">
+      </div>
+      <div class="ls-doc">
+      <h1 class="ls-title">History</h1>
+      <div class="ls-byline"><span class="ls-meta">${S.history.length} change${S.history.length === 1 ? "" : "s"}</span><span class="ls-meta">Every edit by you and Doodle, newest first</span></div>`;
     if (!list.length)
       html += `<p class="ls-empty">No changes match.</p>`;
     let day = "";
@@ -1900,44 +1988,52 @@ ${x.body}`).join(`
   function doodlePane() {
     const p = S.project;
     if (!p)
-      return `<div class="ls-ddempty"><div class="ls-ddface">${I.doodle}</div><p>Open a project and Doodle can help with it.</p></div>`;
+      return `<div class="ls-dd"><div class="ls-thread-list"><div class="ls-ddempty"><div class="ls-ddmark">${I.doodle}</div><p>Open a project and Doodle can help with it.</p></div></div></div>`;
     const s = S.session;
     const linked = s ? s.projectIds.map((id) => S.projects.find((x) => x.id === id)).filter(Boolean) : [];
     const linkedHere = !!s && s.projectIds.includes(p.id);
+    const metaBits = [];
+    if (s) {
+      if (linked.length > 1 || !linkedHere)
+        metaBits.push(...linked.map((x) => `<span class="ls-chipmeta${x.id === p.id ? " on" : ""}" title="Linked project">${I.link}${esc(x.name)}</span>`));
+      if (s.pinnedChat)
+        metaBits.push(`<span class="ls-chipmeta doodle" title="Doodle reads these roleplay messages">${I.pin}${esc(s.pinnedChat.chatName)} · ${s.pinnedChat.from}–${s.pinnedChat.to}<button class="ls-x" data-act="unpin" title="Unpin">${I.x}</button></span>`);
+      if (s.summary)
+        metaBits.push(`<span class="ls-chipmeta" title="${esc(s.summary)}">Summary of ${s.summarizedCount} older messages</span>`);
+    }
     return `<div class="ls-dd">
-      <div class="ls-ddbar">
-        <select class="ls-input" data-change="session" title="Doodle chats">${sessionOptions()}</select>
-        <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
-        <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
-        ${S.menu === "session" ? `<div class="ls-menu" style="right:0">
-          ${s ? `<button data-act="session-rename">${I.edit} Rename chat</button>
-          <button data-act="open-pin">${I.pin} ${s.pinnedChat ? "Change pinned roleplay chat" : "Pin a roleplay chat"}</button>
-          <button data-act="session-link" data-linked="${!linkedHere}">${I.link} ${linkedHere ? "Unlink from this project" : "Link to this project"}</button>
-          ${linkedHere && p.defaultSessionId !== s.id ? `<button data-act="session-default">★ Open with this project</button>` : ""}
-          <button data-act="compact-now">Summarize older messages</button>
-          ${s.summary ? `<button data-act="clear-summary">Forget the summary</button>` : ""}
-          <hr>` : ""}
-          <button data-act="open-instructions">${I.edit} Instructions for Doodle</button>
-          <button data-act="prompt-preview">${I.eye} See what Doodle sees</button>
-          <button data-act="open-settings" data-section="doodle">${I.gear} Doodle's settings</button>
-          ${s ? `<hr><button data-act="session-delete" style="color:var(--ls-danger)">${I.trash} ${S.armed === "sdel" ? "Tap again to delete" : "Delete this chat"}</button>` : ""}
-        </div>` : ""}</div>
+      <div class="ls-ddhead">
+        <div class="ls-ddrow">
+          <span class="ls-ddmark sm" title="Doodle">${I.doodle}</span>
+          <select class="ls-select ls-grow" data-change="session" title="Doodle chats">${sessionOptions()}</select>
+          <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
+          <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
+          ${S.menu === "session" ? `<div class="ls-menu" style="right:0;top:34px">
+            ${s ? `<button data-act="session-rename">${I.edit} Rename chat</button>
+            <button data-act="open-pin">${I.pin} ${s.pinnedChat ? "Change pinned roleplay chat" : "Pin a roleplay chat"}</button>
+            <button data-act="session-link" data-linked="${!linkedHere}">${I.link} ${linkedHere ? "Unlink from this project" : "Link to this project"}</button>
+            ${linkedHere && p.defaultSessionId !== s.id ? `<button data-act="session-default">★ Open with this project</button>` : ""}
+            <button data-act="compact-now">Summarize older messages</button>
+            ${s.summary ? `<button data-act="clear-summary">Forget the summary</button>` : ""}
+            <hr>` : ""}
+            <button data-act="open-instructions">${I.edit} Instructions for Doodle</button>
+            <button data-act="prompt-preview">${I.eye} See what Doodle sees</button>
+            <button data-act="open-settings" data-section="doodle">${I.gear} Doodle's settings</button>
+            ${s ? `<hr><button data-act="session-delete" style="color:var(--ls-danger)">${I.trash} ${S.armed === "sdel" ? "Tap again to delete" : "Delete this chat"}</button>` : ""}
+          </div>` : ""}</div>
+        </div>
+        ${metaBits.length ? `<div class="ls-ddrow wrap">${metaBits.join("")}</div>` : ""}
       </div>
-      ${s ? `<div class="ls-ddsub">
-        ${linked.map((x) => `<span class="ls-pill${x.id === p.id ? " you" : ""}" title="Linked project">${I.link} ${esc(x.name)}</span>`).join("")}
-        ${s.pinnedChat ? `<span class="ls-pill doodle" title="Doodle reads these messages">${I.pin} ${esc(s.pinnedChat.chatName)} · ${s.pinnedChat.from}-${s.pinnedChat.to}<button class="ls-btn small ghost" style="padding:0 2px" data-act="unpin" title="Unpin">${I.x}</button></span>` : ""}
-        ${s.summary ? `<span class="ls-pill" title="${esc(s.summary)}">Summary of ${s.summarizedCount} older messages</span>` : ""}
-        <span class="ls-grow"></span><span class="ls-usage">${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` / ${fmtTok(S.settings.spendCapTokens)}` : ""}</span>
-      </div>` : ""}
       <div class="ls-thread-list">${threadHtml()}</div>
-      <div class="ls-composer">
-        ${S.composer.files.length ? `<div class="ls-atts" style="margin:0 0 6px">${S.composer.files.map((f, i) => `<span class="ls-att">${f.preview ? `<img src="${f.preview}" alt="">` : I.clip}<span>${esc(f.name)}</span><button class="ls-btn small ghost" style="padding:0" data-act="unattach" data-i="${i}">${I.x}</button></span>`).join("")}</div>` : ""}
+      <div class="ls-composer"><div class="ls-composer-inner">
+        ${S.composer.files.length ? `<div class="ls-atts">${S.composer.files.map((f, i) => `<span class="ls-att">${f.preview ? `<img src="${f.preview}" alt="">` : I.clip}<span>${esc(f.name)}</span><button class="ls-x" data-act="unattach" data-i="${i}" title="Remove">${I.x}</button></span>`).join("")}</div>` : ""}
         <div class="ls-cbox">
-          <textarea rows="1" data-fkey="composer" data-role="composer" placeholder="Ask Doodle… (Enter to send, Shift+Enter for a new line)">${esc(S.composer.text)}</textarea>
+          <textarea rows="1" data-fkey="composer" data-role="composer" placeholder="Ask Doodle…">${esc(S.composer.text)}</textarea>
           <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
           ${sendBtn()}
         </div>
-      </div>
+        <div class="ls-chint"><span>${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ""}` : ""}</span><span>Enter to send · Shift+Enter for a new line</span></div>
+      </div></div>
     </div>`;
   }
   function sendBtn() {
@@ -1947,31 +2043,56 @@ ${x.body}`).join(`
     const s = S.session;
     let html = "";
     if (!s || !s.messages.length) {
-      html += `<div class="ls-ddempty"><div class="ls-ddface">${I.doodle}</div>
-        <p><b>Hi, I'm Doodle!</b><br>I can draft sections, tidy what you wrote, build lore entries, and read a roleplay chat to make a card from it.</p>
+      html += `<div class="ls-ddempty"><div class="ls-ddmark">${I.doodle}</div>
+        <h3>Hi, I'm Doodle!</h3>
+        <p>Tell me about the character you've got in your head, even if it's just a vibe. I'll ask a lot of questions, and I'll start building lore as we go.</p>
         <div class="ls-suggests">
-          ${["Help me start a new character. Ask me a few questions first.", "Read the sheet and tell me what is weak or missing.", "Make lore entries for the places and people mentioned in this card."].map((t) => `<button class="ls-btn small" data-act="chip" data-draft="${esc(t)}">${esc(t)}</button>`).join("")}
+          ${["I have a character idea. Interview me about them.", "Read the sheet and ask me about anything that feels thin.", "Build out the world around this card. What places and people should exist?"].map((t) => `<button class="ls-suggest" data-act="chip" data-draft="${esc(t)}">${esc(t)}</button>`).join("")}
         </div></div>`;
     } else {
       for (const m of s.messages)
         html += m.role === "user" ? userMsg(m) : doodleMsg(m, m === s.messages[s.messages.length - 1]);
     }
     for (const a of S.approvals.filter((x) => !s || x.sessionId === s.id)) {
-      html += `<div class="ls-card" style="border-color:var(--ls-doodle)"><h4>${I.paw} Doodle needs your OK</h4><div>${esc(a.summary)}</div>
-        <div class="ls-row" style="margin-top:8px"><button class="ls-btn small primary" data-act="approve" data-id="${a.id}" data-ok="true">Allow</button><button class="ls-btn small" data-act="approve" data-id="${a.id}" data-ok="false">Don't</button></div></div>`;
+      html += `<div class="ls-toolcard attn"><div class="ls-toolhead static">${I.paw}<span class="ls-grow"><b>Doodle needs your OK</b><br>${esc(a.summary)}</span></div>
+        <div class="ls-toolbody"><div class="ls-row"><button class="ls-btn small primary" data-act="approve" data-id="${a.id}" data-ok="true">Allow</button><button class="ls-btn small" data-act="approve" data-id="${a.id}" data-ok="false">Don't</button></div></div></div>`;
     }
     return html;
   }
   function attChips(m) {
     if (!m.attachments.length)
       return "";
-    return `<div class="ls-atts" style="justify-content:flex-end">${m.attachments.map((a) => `<span class="ls-att" title="${esc(a.name)} · ${fmtBytes(a.size)}">${a.kind === "image" ? I.image : I.clip}<span>${esc(a.name)}</span></span>`).join("")}</div>`;
+    return `<div class="ls-atts">${m.attachments.map((a) => `<span class="ls-att" title="${esc(a.name)} · ${fmtBytes(a.size)}">${a.kind === "image" ? I.image : I.clip}<span>${esc(a.name)}</span></span>`).join("")}</div>`;
+  }
+  function msgActions(m) {
+    if (S.running)
+      return "";
+    return `<div class="ls-msg-actions"><button class="ls-icon xs" data-act="copy-msg" data-id="${m.id}" title="Copy">${I.copy}</button><button class="ls-icon xs" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button></div>`;
   }
   function userMsg(m) {
-    return `<div class="ls-msg user"><div style="max-width:85%;display:flex;flex-direction:column;align-items:flex-end">
-      <div class="ls-bubble">${esc(m.text)}</div>${attChips(m)}
-      ${!S.running ? `<button class="ls-btn small ghost" style="padding:0 4px" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button>` : ""}
-    </div></div>`;
+    return `<div class="ls-msg user">
+      ${m.text ? `<div class="ls-bubble">${esc(m.text)}</div>` : ""}${attChips(m)}
+      <div class="ls-msg-foot"><span class="ls-msg-meta">${clockTime(m.ts)}</span>${msgActions(m)}</div>
+    </div>`;
+  }
+  function toolCard(m) {
+    if (!m.tools.length)
+      return "";
+    const open = S.openTools.has(m.id);
+    const done = m.tools.filter((t) => t.status === "done").length;
+    const proposed = m.tools.filter((t) => t.status === "proposed").length;
+    const bad = m.tools.filter((t) => t.status === "denied" || t.status === "error").length;
+    const parts = [`${m.tools.length} action${m.tools.length === 1 ? "" : "s"}`];
+    if (proposed)
+      parts.push(`${proposed} waiting for you`);
+    if (bad)
+      parts.push(`${bad} didn't go through`);
+    const state = bad ? "is-error" : proposed ? "is-waiting" : "is-done";
+    return `<div class="ls-toolcard ${state}">
+      <button class="ls-toolhead" data-act="tool-toggle" data-id="${m.id}"><span class="ls-caret${open ? " open" : ""}">${I.down}</span><span class="ls-grow">${parts.join(" · ")}</span>${!open ? `<span class="ls-toolpeek">${esc(m.tools[m.tools.length - 1].summary)}</span>` : ""}</button>
+      ${open ? `<div class="ls-toolbody">${m.tools.map((t) => `<div class="ls-toolev ${t.status}"><span class="ls-dot"></span><span>${esc(t.summary)}</span></div>`).join("")}
+        ${proposed ? `<button class="ls-link" data-act="tab" data-tab="sheet">Review suggestions in the Sheet →</button>` : ""}</div>` : ""}
+    </div>`;
   }
   function doodleMsg(m, last) {
     const live = last && S.running;
@@ -1980,27 +2101,29 @@ ${x.body}`).join(`
     if (ask) {
       const picks = S.askPicks.get(ask.id) ?? ask.questions.map(() => new Set);
       const answered = !!ask.answers;
-      askHtml = `<div class="ls-card">${ask.questions.map((q, qi) => `
-        ${q.header ? `<div class="ls-sub" style="text-transform:uppercase;letter-spacing:.06em;font-size:10.5px">${esc(q.header)}</div>` : ""}
-        <h4>${esc(q.question)}</h4>
+      askHtml = `<div class="ls-toolcard attn"><div class="ls-toolbody">${ask.questions.map((q, qi) => `
+        ${q.header ? `<div class="ls-askhead">${esc(q.header)}</div>` : ""}
+        <div class="ls-askq">${esc(q.question)}</div>
         <div class="ls-opts">${q.options.map((o) => {
         const on = answered ? (ask.answers[qi] ?? []).includes(o) : picks[qi]?.has(o);
         return `<button class="ls-opt${on ? " on" : ""}" ${answered ? "disabled" : `data-act="ask-pick" data-id="${ask.id}" data-q="${qi}" data-o="${esc(o)}" data-multi="${q.multi}"`}>${esc(o)}</button>`;
       }).join("")}</div>
-        ${!answered ? `<input class="ls-input" data-fkey="ask-${ask.id}-${qi}" data-role="ask-other" data-id="${ask.id}" data-q="${qi}" placeholder="Or type your own answer">` : ""}`).join("")}
-        ${!answered ? `<div class="ls-row" style="margin-top:8px"><button class="ls-btn small primary" data-act="ask-send" data-id="${ask.id}">Answer</button><button class="ls-btn small ghost" data-act="ask-skip" data-id="${ask.id}">Skip</button></div>` : `<div class="ls-sub">Answered</div>`}
-      </div>`;
+        ${!answered ? `<input class="ls-select" style="width:100%" data-fkey="ask-${ask.id}-${qi}" data-role="ask-other" data-id="${ask.id}" data-q="${qi}" placeholder="Or type your own answer">` : ""}`).join("")}
+        ${!answered ? `<div class="ls-row" style="margin-top:10px"><button class="ls-btn small primary" data-act="ask-send" data-id="${ask.id}">Answer</button><button class="ls-btn small ghost" data-act="ask-skip" data-id="${ask.id}">Skip</button></div>` : `<div class="ls-msg-meta" style="margin-top:6px">Answered</div>`}
+      </div></div>`;
     }
-    return `<div class="ls-msg"><span class="ls-ddface">${I.doodle}</span><div class="ls-dbody">
-      <div class="ls-dname">Doodle <span class="ls-sub">${clockTime(m.ts)}</span>${m.usage && (m.usage.prompt || m.usage.completion) ? `<span class="ls-usage">${fmtTok(m.usage.prompt)} in · ${fmtTok(m.usage.completion)} out</span>` : ""}</div>
-      ${m.reasoning ? `<details class="ls-reason"${live && !m.text ? " open" : ""}><summary>Thinking</summary><pre>${esc(m.reasoning)}</pre></details>` : ""}
+    const usage = m.usage && (m.usage.prompt || m.usage.completion) ? ` · ${fmtTok(m.usage.prompt)} in / ${fmtTok(m.usage.completion)} out` : "";
+    const reasonOpen = S.openReasoning.has(m.id) || live && !m.text;
+    return `<div class="ls-msg doodle">
+      <div class="ls-msg-meta"><b>Doodle</b> · ${clockTime(m.ts)}${usage}</div>
+      ${m.reasoning ? `<div class="ls-reasoning"><button class="ls-reasoning-toggle" data-act="reason-toggle" data-id="${m.id}"><span class="ls-caret${reasonOpen ? " open" : ""}">${I.down}</span>Thinking</button>${reasonOpen ? `<div class="ls-reasoning-body">${esc(m.reasoning)}</div>` : ""}</div>` : ""}
       ${m.text ? `<div class="ls-dtext">${md(m.text)}</div>` : ""}
-      ${m.tools.length ? `<div class="ls-tools">${m.tools.map((t) => `<div class="ls-toolev ${t.status}"><span class="ls-dot"></span><span>${esc(t.summary)}</span></div>`).join("")}</div>` : ""}
+      ${toolCard(m)}
       ${askHtml}
-      ${live && !ask?.questions.length ? `<span class="ls-typing"><i></i><i></i><i></i></span>` : ""}
+      ${live && !(ask && !ask.answers) ? `<div class="ls-thinking"><span class="ls-thinking-word">${m.text || m.tools.length ? "Doodle is working" : "Doodle is thinking"}</span><span class="ls-thinking-dots"><span>.</span><span>.</span><span>.</span></span></div>` : ""}
       ${m.error ? `<div class="ls-err">${esc(m.error)}</div>` : ""}
-      ${!live && !S.running ? `<button class="ls-btn small ghost" style="padding:0 4px" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button>` : ""}
-    </div></div>`;
+      ${!live ? `<div class="ls-msg-foot">${msgActions(m)}</div>` : ""}
+    </div>`;
   }
   function overlayHtml() {
     const o = S.overlay;
@@ -2963,6 +3086,26 @@ ${compiledValue(c, k)}`).join(`
         renderThreadOnly();
         return;
       }
+      case "tool-toggle":
+        if (S.openTools.has(id))
+          S.openTools.delete(id);
+        else
+          S.openTools.add(id);
+        renderThreadOnly();
+        return;
+      case "reason-toggle":
+        if (S.openReasoning.has(id))
+          S.openReasoning.delete(id);
+        else
+          S.openReasoning.add(id);
+        renderThreadOnly();
+        return;
+      case "copy-msg": {
+        const m = S.session?.messages.find((x) => x.id === id);
+        if (m)
+          await copy(m.text);
+        return;
+      }
       case "msg-delete":
         if (S.session)
           send({ type: "message_delete", sessionId: S.session.id, messageId: id });
@@ -3147,16 +3290,22 @@ ${compiledValue(c, k)}`).join(`
       sendEdit(target);
   });
   let homeParent = null;
+  let homeNext = null;
   function setExpanded(next) {
     if (S.expanded === next)
       return;
     S.expanded = next;
     if (next) {
       homeParent = root.parentNode;
+      homeNext = root.nextSibling;
       document.body.appendChild(root);
     } else if (homeParent) {
-      homeParent.appendChild(root);
+      if (homeNext && homeNext.parentNode === homeParent)
+        homeParent.insertBefore(root, homeNext);
+      else
+        homeParent.appendChild(root);
       homeParent = null;
+      homeNext = null;
     }
     render();
   }
@@ -3354,7 +3503,10 @@ ${compiledValue(c, k)}`).join(`
     window.removeEventListener("resize", onResize);
     document.removeEventListener("keydown", onDocKey);
     removeStyle();
-    root.remove();
+    if (S.expanded)
+      setExpanded(false);
+    root.innerHTML = "";
+    root.classList.remove("ls");
     tab.destroy();
   };
 }

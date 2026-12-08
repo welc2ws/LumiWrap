@@ -54,9 +54,8 @@ export function setup(ctx: SpindleFrontendContext) {
     shortName: 'Sheet',
     iconSvg: I.logo,
   })
-  const root = document.createElement('div')
-  root.className = 'ls'
-  tab.root.appendChild(root)
+  const root = tab.root as HTMLElement
+  root.classList.add('ls')
   const toastEl = document.createElement('div')
   toastEl.className = 'ls-toast'
   toastEl.setAttribute('role', 'status')
@@ -93,6 +92,8 @@ export function setup(ctx: SpindleFrontendContext) {
     menu: null as string | null,
     storageUsed: null as number | null,
     askPicks: new Map<string, Set<string>[]>(),
+    openTools: new Set<string>(),
+    openReasoning: new Set<string>(),
     error: '' as string,
   }
 
@@ -434,35 +435,35 @@ export function setup(ctx: SpindleFrontendContext) {
     const hints = new Map((fmt?.sections ?? []).map(s => [s.title.trim().toLowerCase(), s.hint]))
     const props = p.proposals.filter(x => !x.target.startsWith('lore:'))
 
-    let html = `<div class="ls-doc">
-      <div class="ls-cardbar">
-        <button class="ls-avatar${p.avatar ? ' has' : ''}" data-act="pick-avatar" title="${p.avatar ? 'Change avatar' : 'Add an avatar image'}" ${p.avatar ? `style="background-image:url('${p.avatar.replace(/'/g, '%27')}')"` : ''}>${p.avatar ? '' : I.image}</button>
-        <div style="min-width:0;flex:1">
-          <div class="ls-row" style="gap:6px">
-            ${p.mode === 'edit' && p.characterId
-              ? `<span class="ls-mode">${I.link} Editing <b>${esc(p.characterName || p.card.name)}</b></span>
-                 <button class="ls-btn small ghost" data-act="open-picker" data-mode="edit">Change card</button>
-                 ${armBtn('unlink', 'Make it a new card', 'unlink-character', '', 'ls-btn small ghost')}`
-              : `<span class="ls-mode">${I.plus} <b>New card</b></span>
-                 <button class="ls-btn small ghost" data-act="open-picker" data-mode="edit">Load a library card</button>`}
-          </div>
-          ${p.avatar ? `<div class="ls-row" style="margin-top:4px"><button class="ls-btn small ghost" data-act="remove-avatar">Remove avatar</button></div>` : ''}
-        </div>
-      </div>
-      <input class="ls-title" data-fkey="card:name" data-target="card:name" value="${esc(p.card.name)}" placeholder="Character name">
-      <div class="ls-byline">
-        <select class="ls-pill" data-change="format" title="Format">${S.formats.filter(f => f.enabled || f.id === p.formatId).map(f => `<option value="${esc(f.id)}"${f.id === p.formatId ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
-        <span class="ls-pill" title="Estimated tokens in the finished card" data-role="total-tok">~${fmtTok(total)} tokens${budget ? ` / ${fmtTok(budget)}` : ''}</span>
-        ${last ? `<span class="ls-pill ${last.author}"><span class="ls-dot"></span>${last.author === 'doodle' ? 'Doodle' : last.author === 'you' ? 'You' : 'LumiSheet'} · ${timeAgo(last.ts)}</span>` : ''}
+    const avatarStyle = p.avatar ? `style="background-image:url('${p.avatar.replace(/'/g, '%27')}')"` : ''
+    let html = `<div class="ls-toolbar">
+        <select class="ls-select" data-change="format" title="Card format">${S.formats.filter(f => f.enabled || f.id === p.formatId).map(f => `<option value="${esc(f.id)}"${f.id === p.formatId ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+        <span class="ls-meta" title="Estimated tokens in the finished card" data-role="total-tok">~${fmtTok(total)} tokens${budget ? ` / ${fmtTok(budget)}` : ''}</span>
         <span class="ls-grow"></span>
-        <button class="ls-btn small primary" data-act="open-apply">${I.apply} Apply</button>
+        <button class="ls-btn small primary" data-act="open-apply" title="Save this card to your Lumiverse library">${I.apply}<span class="ls-lbl">Apply</span></button>
+      </div>
+      <div class="ls-doc">
+      <div class="ls-cardhead">
+        <button class="ls-avatar${p.avatar ? ' has' : ''}" data-act="pick-avatar" title="${p.avatar ? 'Change avatar' : 'Add an avatar image'}" ${avatarStyle}>${p.avatar ? '' : I.image}</button>
+        <div class="ls-cardhead-main">
+          <input class="ls-title" data-fkey="card:name" data-target="card:name" value="${esc(p.card.name)}" placeholder="Character name">
+          <div class="ls-byline">
+            ${p.mode === 'edit' && p.characterId
+              ? `<span class="ls-meta">${I.link} Editing <b>${esc(p.characterName || p.card.name)}</b></span>
+                 <button class="ls-link" data-act="open-picker" data-mode="edit">Change</button>
+                 ${S.armed === 'unlink' ? `<button class="ls-link danger" data-act="unlink-character">Sure? Make it a new card</button>` : `<button class="ls-link" data-act="arm" data-arm="unlink">Make it new</button>`}`
+              : `<span class="ls-meta">${I.plus} New card</span>
+                 <button class="ls-link" data-act="open-picker" data-mode="edit">Load from library</button>`}
+            ${p.avatar ? `<button class="ls-link" data-act="remove-avatar">Remove avatar</button>` : ''}
+            ${last ? `<span class="ls-meta ${last.author}"><span class="ls-dot"></span>${last.author === 'doodle' ? 'Doodle' : last.author === 'you' ? 'You' : 'LumiSheet'} · ${timeAgo(last.ts)}</span>` : ''}
+          </div>
+        </div>
       </div>`
     if (props.length) {
       html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> suggestion${props.length === 1 ? '' : 's'} waiting in the fields below.</span>
         <button class="ls-btn small" data-act="jump-proposal">Show</button><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="sheet">Keep all</button></div>`
     }
-    html += group('Description', `<span class="ls-seg"><button class="${p.descriptionMode === 'sections' ? 'on' : ''}" data-act="desc-mode" data-mode="sections">Sections</button><button class="${p.descriptionMode === 'raw' ? 'on' : ''}" data-act="desc-mode" data-mode="raw">Raw text</button></span>`)
-    if (fmt) html += `<p class="ls-hint">${esc(fmt.name)}: ${esc(fmt.doodleNote)}</p>`
+    html += group('Description', `${fmt ? `<span class="ls-info" title="${esc(fmt.name)}: ${esc(fmt.doodleNote)}">?</span>` : ''}<span class="ls-seg"><button class="${p.descriptionMode === 'sections' ? 'on' : ''}" data-act="desc-mode" data-mode="sections">Sections</button><button class="${p.descriptionMode === 'raw' ? 'on' : ''}" data-act="desc-mode" data-mode="raw">Raw text</button></span>`)
     if (p.descriptionMode === 'raw') {
       html += textBlock(p, 'project:raw', { label: 'Description', placeholder: 'Paste or write the whole description here.', minRows: 6, tools: `<button class="ls-btn small ghost" data-act="split-raw" title="Split by its tags or headers">Sort into sections</button>` }, authors)
     } else {
@@ -502,14 +503,19 @@ export function setup(ctx: SpindleFrontendContext) {
   // ---------- lore ----------
   function loreTab(p: Project) {
     const authors = lastAuthors()
-    let html = `<div class="ls-doc">
+    let html = `<div class="ls-toolbar">
+        <button class="ls-btn small" data-act="open-books" title="Load a lorebook from your library">${I.folder}<span class="ls-lbl">Load</span></button>
+        <label class="ls-check small" title="Attach this lorebook to the character when applying"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? 'checked' : ''}> Attach</label>
+        <span class="ls-meta">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? 'y' : 'ies'} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))}</span>
+        <span class="ls-grow"></span>
+        <button class="ls-btn small primary" data-act="open-apply">${I.apply}<span class="ls-lbl">Apply</span></button>
+      </div>
+      <div class="ls-doc">
       <input class="ls-title" data-fkey="lorebook:name" data-target="lorebook:name" value="${esc(p.lore.name)}" placeholder="${esc((p.card.name || p.name) + ' lore')}">
       <div class="ls-byline">
-        ${p.lore.worldBookId ? `<span class="ls-pill">${I.link} Synced with a library lorebook</span>${armBtn('detach', 'Detach', 'unlink-lorebook', '', 'ls-btn small ghost')}` : `<span class="ls-pill">${I.plus} Makes a new lorebook on apply</span>`}
-        <button class="ls-btn small ghost" data-act="open-books">${I.folder} Load from library</button>
-        <label class="ls-check" style="font-size:12px"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? 'checked' : ''}> Attach to the character</label>
-        <span class="ls-grow"></span>
-        <span class="ls-pill">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? 'y' : 'ies'} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))} tokens</span>
+        ${p.lore.worldBookId
+          ? `<span class="ls-meta">${I.link} Synced with a library lorebook</span>${S.armed === 'detach' ? `<button class="ls-link danger" data-act="unlink-lorebook">Sure? Detach</button>` : `<button class="ls-link" data-act="arm" data-arm="detach">Detach</button>`}`
+          : `<span class="ls-meta">${I.plus} A new lorebook is made when you apply</span>`}
       </div>`
     const props = p.proposals.filter(x => x.target.startsWith('lore:'))
     if (props.length) html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> lore suggestion${props.length === 1 ? '' : 's'} waiting.</span><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="lore">Keep all</button></div>`
@@ -568,16 +574,18 @@ export function setup(ctx: SpindleFrontendContext) {
     const blocks = COMPILED_LABELS.filter(([k]) => k !== 'name').map(([k, label]) => ({ k, label, text: compiledValue(c, k) })).filter(b => b.text.trim())
     const total = blocks.reduce((n, b) => n + estTokens(b.text), 0)
     const loreTok = p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0)
-    let html = `<div class="ls-doc">
-      <h1 class="ls-title" style="margin:0">${esc(c.name || p.name)}</h1>
-      <div class="ls-byline">
-        <span class="ls-pill">${esc(fmt?.name ?? p.formatId)}</span>
-        <span class="ls-pill">~${fmtTok(total)} tokens${loreTok ? ` + ${fmtTok(loreTok)} lore` : ''}</span>
-        ${p.lastApplied ? `<span class="ls-pill you"><span class="ls-dot"></span>Applied ${timeAgo(p.lastApplied.at)}</span>` : '<span class="ls-pill">Not applied yet</span>'}
+    let html = `<div class="ls-toolbar">
+        <button class="ls-btn small" data-act="copy-all">${I.copy}<span class="ls-lbl">Copy</span></button>
+        <button class="ls-btn small" data-act="open-export">${I.download}<span class="ls-lbl">Export</span></button>
         <span class="ls-grow"></span>
-        <button class="ls-btn small" data-act="copy-all">${I.copy} Copy</button>
-        <button class="ls-btn small" data-act="open-export">${I.download} Export</button>
-        <button class="ls-btn small primary" data-act="open-apply">${I.apply} Apply</button>
+        <button class="ls-btn small primary" data-act="open-apply">${I.apply}<span class="ls-lbl">Apply</span></button>
+      </div>
+      <div class="ls-doc">
+      <h1 class="ls-title">${esc(c.name || p.name)}</h1>
+      <div class="ls-byline">
+        <span class="ls-meta">${esc(fmt?.name ?? p.formatId)}</span>
+        <span class="ls-meta">~${fmtTok(total)} tokens${loreTok ? ` + ${fmtTok(loreTok)} lore` : ''}</span>
+        <span class="ls-meta ${p.lastApplied ? 'you' : ''}">${p.lastApplied ? `<span class="ls-dot"></span>Applied ${timeAgo(p.lastApplied.at)}` : 'Not applied yet'}</span>
       </div>`
     if (p.proposals.length) html += `<div class="ls-callout warn">${I.paw}<div>${p.proposals.length} suggestion${p.proposals.length === 1 ? ' is' : 's are'} not kept yet. This page shows the text as it is now.</div></div>`
     const openC = p.comments.filter(x => !x.resolved && x.target.startsWith('out:'))
@@ -612,13 +620,13 @@ export function setup(ctx: SpindleFrontendContext) {
       (S.hFilter === 'all' || (S.hFilter === 'apply' ? c.kind === 'apply' : c.author === S.hFilter)) &&
       (!q || c.label.toLowerCase().includes(q) || c.before.toLowerCase().includes(q) || c.after.toLowerCase().includes(q)))
     const seenAt = S.session?.lastSeenChange?.[p.id] ?? 0
-    let html = `<div class="ls-doc">
-      <h1 class="ls-title" style="margin:0">History</h1>
-      <div class="ls-byline"><span class="ls-pill">${S.history.length} change${S.history.length === 1 ? '' : 's'}</span><span>Every edit by you and Doodle, newest first. Undo anything.</span></div>
-      <div class="ls-hfilters">
+    let html = `<div class="ls-toolbar">
         <span class="ls-seg">${(['all', 'you', 'doodle', 'apply'] as const).map(f => `<button class="${S.hFilter === f ? 'on' : ''}" data-act="hfilter" data-f="${f}">${f === 'all' ? 'All' : f === 'you' ? 'You' : f === 'doodle' ? 'Doodle' : 'Applied'}</button>`).join('')}</span>
-        <input class="ls-input" style="flex:1;min-width:140px" data-fkey="hsearch" data-role="hsearch" placeholder="Search changes…" value="${esc(S.hSearch)}">
-      </div>`
+        <input class="ls-select" style="flex:1;min-width:90px" data-fkey="hsearch" data-role="hsearch" placeholder="Search…" value="${esc(S.hSearch)}">
+      </div>
+      <div class="ls-doc">
+      <h1 class="ls-title">History</h1>
+      <div class="ls-byline"><span class="ls-meta">${S.history.length} change${S.history.length === 1 ? '' : 's'}</span><span class="ls-meta">Every edit by you and Doodle, newest first</span></div>`
     if (!list.length) html += `<p class="ls-empty">No changes match.</p>`
     let day = ''
     let seenDrawn = false
@@ -679,44 +687,49 @@ export function setup(ctx: SpindleFrontendContext) {
 
   function doodlePane() {
     const p = S.project
-    if (!p) return `<div class="ls-ddempty"><div class="ls-ddface">${I.doodle}</div><p>Open a project and Doodle can help with it.</p></div>`
+    if (!p) return `<div class="ls-dd"><div class="ls-thread-list"><div class="ls-ddempty"><div class="ls-ddmark">${I.doodle}</div><p>Open a project and Doodle can help with it.</p></div></div></div>`
     const s = S.session
     const linked = s ? s.projectIds.map(id => S.projects.find(x => x.id === id)).filter(Boolean) as ProjectSummary[] : []
     const linkedHere = !!s && s.projectIds.includes(p.id)
+    const metaBits: string[] = []
+    if (s) {
+      if (linked.length > 1 || !linkedHere) metaBits.push(...linked.map(x => `<span class="ls-chipmeta${x.id === p.id ? ' on' : ''}" title="Linked project">${I.link}${esc(x.name)}</span>`))
+      if (s.pinnedChat) metaBits.push(`<span class="ls-chipmeta doodle" title="Doodle reads these roleplay messages">${I.pin}${esc(s.pinnedChat.chatName)} · ${s.pinnedChat.from}–${s.pinnedChat.to}<button class="ls-x" data-act="unpin" title="Unpin">${I.x}</button></span>`)
+      if (s.summary) metaBits.push(`<span class="ls-chipmeta" title="${esc(s.summary)}">Summary of ${s.summarizedCount} older messages</span>`)
+    }
     return `<div class="ls-dd">
-      <div class="ls-ddbar">
-        <select class="ls-input" data-change="session" title="Doodle chats">${sessionOptions()}</select>
-        <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
-        <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
-        ${S.menu === 'session' ? `<div class="ls-menu" style="right:0">
-          ${s ? `<button data-act="session-rename">${I.edit} Rename chat</button>
-          <button data-act="open-pin">${I.pin} ${s.pinnedChat ? 'Change pinned roleplay chat' : 'Pin a roleplay chat'}</button>
-          <button data-act="session-link" data-linked="${!linkedHere}">${I.link} ${linkedHere ? 'Unlink from this project' : 'Link to this project'}</button>
-          ${linkedHere && p.defaultSessionId !== s.id ? `<button data-act="session-default">★ Open with this project</button>` : ''}
-          <button data-act="compact-now">Summarize older messages</button>
-          ${s.summary ? `<button data-act="clear-summary">Forget the summary</button>` : ''}
-          <hr>` : ''}
-          <button data-act="open-instructions">${I.edit} Instructions for Doodle</button>
-          <button data-act="prompt-preview">${I.eye} See what Doodle sees</button>
-          <button data-act="open-settings" data-section="doodle">${I.gear} Doodle's settings</button>
-          ${s ? `<hr><button data-act="session-delete" style="color:var(--ls-danger)">${I.trash} ${S.armed === 'sdel' ? 'Tap again to delete' : 'Delete this chat'}</button>` : ''}
-        </div>` : ''}</div>
+      <div class="ls-ddhead">
+        <div class="ls-ddrow">
+          <span class="ls-ddmark sm" title="Doodle">${I.doodle}</span>
+          <select class="ls-select ls-grow" data-change="session" title="Doodle chats">${sessionOptions()}</select>
+          <button class="ls-icon" data-act="session-new" title="New chat">${I.plus}</button>
+          <div style="position:relative"><button class="ls-icon" data-act="menu" data-menu="session" title="Chat options">${I.more}</button>
+          ${S.menu === 'session' ? `<div class="ls-menu" style="right:0;top:34px">
+            ${s ? `<button data-act="session-rename">${I.edit} Rename chat</button>
+            <button data-act="open-pin">${I.pin} ${s.pinnedChat ? 'Change pinned roleplay chat' : 'Pin a roleplay chat'}</button>
+            <button data-act="session-link" data-linked="${!linkedHere}">${I.link} ${linkedHere ? 'Unlink from this project' : 'Link to this project'}</button>
+            ${linkedHere && p.defaultSessionId !== s.id ? `<button data-act="session-default">★ Open with this project</button>` : ''}
+            <button data-act="compact-now">Summarize older messages</button>
+            ${s.summary ? `<button data-act="clear-summary">Forget the summary</button>` : ''}
+            <hr>` : ''}
+            <button data-act="open-instructions">${I.edit} Instructions for Doodle</button>
+            <button data-act="prompt-preview">${I.eye} See what Doodle sees</button>
+            <button data-act="open-settings" data-section="doodle">${I.gear} Doodle's settings</button>
+            ${s ? `<hr><button data-act="session-delete" style="color:var(--ls-danger)">${I.trash} ${S.armed === 'sdel' ? 'Tap again to delete' : 'Delete this chat'}</button>` : ''}
+          </div>` : ''}</div>
+        </div>
+        ${metaBits.length ? `<div class="ls-ddrow wrap">${metaBits.join('')}</div>` : ''}
       </div>
-      ${s ? `<div class="ls-ddsub">
-        ${linked.map(x => `<span class="ls-pill${x.id === p.id ? ' you' : ''}" title="Linked project">${I.link} ${esc(x.name)}</span>`).join('')}
-        ${s.pinnedChat ? `<span class="ls-pill doodle" title="Doodle reads these messages">${I.pin} ${esc(s.pinnedChat.chatName)} · ${s.pinnedChat.from}-${s.pinnedChat.to}<button class="ls-btn small ghost" style="padding:0 2px" data-act="unpin" title="Unpin">${I.x}</button></span>` : ''}
-        ${s.summary ? `<span class="ls-pill" title="${esc(s.summary)}">Summary of ${s.summarizedCount} older messages</span>` : ''}
-        <span class="ls-grow"></span><span class="ls-usage">${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` / ${fmtTok(S.settings.spendCapTokens)}` : ''}</span>
-      </div>` : ''}
       <div class="ls-thread-list">${threadHtml()}</div>
-      <div class="ls-composer">
-        ${S.composer.files.length ? `<div class="ls-atts" style="margin:0 0 6px">${S.composer.files.map((f, i) => `<span class="ls-att">${f.preview ? `<img src="${f.preview}" alt="">` : I.clip}<span>${esc(f.name)}</span><button class="ls-btn small ghost" style="padding:0" data-act="unattach" data-i="${i}">${I.x}</button></span>`).join('')}</div>` : ''}
+      <div class="ls-composer"><div class="ls-composer-inner">
+        ${S.composer.files.length ? `<div class="ls-atts">${S.composer.files.map((f, i) => `<span class="ls-att">${f.preview ? `<img src="${f.preview}" alt="">` : I.clip}<span>${esc(f.name)}</span><button class="ls-x" data-act="unattach" data-i="${i}" title="Remove">${I.x}</button></span>`).join('')}</div>` : ''}
         <div class="ls-cbox">
-          <textarea rows="1" data-fkey="composer" data-role="composer" placeholder="Ask Doodle… (Enter to send, Shift+Enter for a new line)">${esc(S.composer.text)}</textarea>
+          <textarea rows="1" data-fkey="composer" data-role="composer" placeholder="Ask Doodle…">${esc(S.composer.text)}</textarea>
           <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
           ${sendBtn()}
         </div>
-      </div>
+        <div class="ls-chint"><span>${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ''}` : ''}</span><span>Enter to send · Shift+Enter for a new line</span></div>
+      </div></div>
     </div>`
   }
 
@@ -730,32 +743,55 @@ export function setup(ctx: SpindleFrontendContext) {
     const s = S.session
     let html = ''
     if (!s || !s.messages.length) {
-      html += `<div class="ls-ddempty"><div class="ls-ddface">${I.doodle}</div>
-        <p><b>Hi, I'm Doodle!</b><br>I can draft sections, tidy what you wrote, build lore entries, and read a roleplay chat to make a card from it.</p>
+      html += `<div class="ls-ddempty"><div class="ls-ddmark">${I.doodle}</div>
+        <h3>Hi, I'm Doodle!</h3>
+        <p>Tell me about the character you've got in your head, even if it's just a vibe. I'll ask a lot of questions, and I'll start building lore as we go.</p>
         <div class="ls-suggests">
-          ${['Help me start a new character. Ask me a few questions first.', 'Read the sheet and tell me what is weak or missing.', 'Make lore entries for the places and people mentioned in this card.']
-            .map(t => `<button class="ls-btn small" data-act="chip" data-draft="${esc(t)}">${esc(t)}</button>`).join('')}
+          ${['I have a character idea. Interview me about them.', 'Read the sheet and ask me about anything that feels thin.', 'Build out the world around this card. What places and people should exist?']
+            .map(t => `<button class="ls-suggest" data-act="chip" data-draft="${esc(t)}">${esc(t)}</button>`).join('')}
         </div></div>`
     } else {
       for (const m of s.messages) html += m.role === 'user' ? userMsg(m) : doodleMsg(m, m === s.messages[s.messages.length - 1])
     }
     for (const a of S.approvals.filter(x => !s || x.sessionId === s.id)) {
-      html += `<div class="ls-card" style="border-color:var(--ls-doodle)"><h4>${I.paw} Doodle needs your OK</h4><div>${esc(a.summary)}</div>
-        <div class="ls-row" style="margin-top:8px"><button class="ls-btn small primary" data-act="approve" data-id="${a.id}" data-ok="true">Allow</button><button class="ls-btn small" data-act="approve" data-id="${a.id}" data-ok="false">Don't</button></div></div>`
+      html += `<div class="ls-toolcard attn"><div class="ls-toolhead static">${I.paw}<span class="ls-grow"><b>Doodle needs your OK</b><br>${esc(a.summary)}</span></div>
+        <div class="ls-toolbody"><div class="ls-row"><button class="ls-btn small primary" data-act="approve" data-id="${a.id}" data-ok="true">Allow</button><button class="ls-btn small" data-act="approve" data-id="${a.id}" data-ok="false">Don't</button></div></div></div>`
     }
     return html
   }
 
   function attChips(m: DoodleMessage) {
     if (!m.attachments.length) return ''
-    return `<div class="ls-atts" style="justify-content:flex-end">${m.attachments.map(a => `<span class="ls-att" title="${esc(a.name)} · ${fmtBytes(a.size)}">${a.kind === 'image' ? I.image : I.clip}<span>${esc(a.name)}</span></span>`).join('')}</div>`
+    return `<div class="ls-atts">${m.attachments.map(a => `<span class="ls-att" title="${esc(a.name)} · ${fmtBytes(a.size)}">${a.kind === 'image' ? I.image : I.clip}<span>${esc(a.name)}</span></span>`).join('')}</div>`
+  }
+
+  function msgActions(m: DoodleMessage) {
+    if (S.running) return ''
+    return `<div class="ls-msg-actions"><button class="ls-icon xs" data-act="copy-msg" data-id="${m.id}" title="Copy">${I.copy}</button><button class="ls-icon xs" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button></div>`
   }
 
   function userMsg(m: DoodleMessage) {
-    return `<div class="ls-msg user"><div style="max-width:85%;display:flex;flex-direction:column;align-items:flex-end">
-      <div class="ls-bubble">${esc(m.text)}</div>${attChips(m)}
-      ${!S.running ? `<button class="ls-btn small ghost" style="padding:0 4px" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button>` : ''}
-    </div></div>`
+    return `<div class="ls-msg user">
+      ${m.text ? `<div class="ls-bubble">${esc(m.text)}</div>` : ''}${attChips(m)}
+      <div class="ls-msg-foot"><span class="ls-msg-meta">${clockTime(m.ts)}</span>${msgActions(m)}</div>
+    </div>`
+  }
+
+  function toolCard(m: DoodleMessage) {
+    if (!m.tools.length) return ''
+    const open = S.openTools.has(m.id)
+    const done = m.tools.filter(t => t.status === 'done').length
+    const proposed = m.tools.filter(t => t.status === 'proposed').length
+    const bad = m.tools.filter(t => t.status === 'denied' || t.status === 'error').length
+    const parts = [`${m.tools.length} action${m.tools.length === 1 ? '' : 's'}`]
+    if (proposed) parts.push(`${proposed} waiting for you`)
+    if (bad) parts.push(`${bad} didn't go through`)
+    const state = bad ? 'is-error' : proposed ? 'is-waiting' : 'is-done'
+    return `<div class="ls-toolcard ${state}">
+      <button class="ls-toolhead" data-act="tool-toggle" data-id="${m.id}"><span class="ls-caret${open ? ' open' : ''}">${I.down}</span><span class="ls-grow">${parts.join(' · ')}</span>${!open ? `<span class="ls-toolpeek">${esc(m.tools[m.tools.length - 1].summary)}</span>` : ''}</button>
+      ${open ? `<div class="ls-toolbody">${m.tools.map(t => `<div class="ls-toolev ${t.status}"><span class="ls-dot"></span><span>${esc(t.summary)}</span></div>`).join('')}
+        ${proposed ? `<button class="ls-link" data-act="tab" data-tab="sheet">Review suggestions in the Sheet →</button>` : ''}</div>` : ''}
+    </div>`
   }
 
   function doodleMsg(m: DoodleMessage, last: boolean) {
@@ -765,27 +801,29 @@ export function setup(ctx: SpindleFrontendContext) {
     if (ask) {
       const picks = S.askPicks.get(ask.id) ?? ask.questions.map(() => new Set<string>())
       const answered = !!ask.answers
-      askHtml = `<div class="ls-card">${ask.questions.map((q, qi) => `
-        ${q.header ? `<div class="ls-sub" style="text-transform:uppercase;letter-spacing:.06em;font-size:10.5px">${esc(q.header)}</div>` : ''}
-        <h4>${esc(q.question)}</h4>
+      askHtml = `<div class="ls-toolcard attn"><div class="ls-toolbody">${ask.questions.map((q, qi) => `
+        ${q.header ? `<div class="ls-askhead">${esc(q.header)}</div>` : ''}
+        <div class="ls-askq">${esc(q.question)}</div>
         <div class="ls-opts">${q.options.map(o => {
           const on = answered ? (ask.answers![qi] ?? []).includes(o) : picks[qi]?.has(o)
           return `<button class="ls-opt${on ? ' on' : ''}" ${answered ? 'disabled' : `data-act="ask-pick" data-id="${ask.id}" data-q="${qi}" data-o="${esc(o)}" data-multi="${q.multi}"`}>${esc(o)}</button>`
         }).join('')}</div>
-        ${!answered ? `<input class="ls-input" data-fkey="ask-${ask.id}-${qi}" data-role="ask-other" data-id="${ask.id}" data-q="${qi}" placeholder="Or type your own answer">` : ''}`).join('')}
-        ${!answered ? `<div class="ls-row" style="margin-top:8px"><button class="ls-btn small primary" data-act="ask-send" data-id="${ask.id}">Answer</button><button class="ls-btn small ghost" data-act="ask-skip" data-id="${ask.id}">Skip</button></div>` : `<div class="ls-sub">Answered</div>`}
-      </div>`
+        ${!answered ? `<input class="ls-select" style="width:100%" data-fkey="ask-${ask.id}-${qi}" data-role="ask-other" data-id="${ask.id}" data-q="${qi}" placeholder="Or type your own answer">` : ''}`).join('')}
+        ${!answered ? `<div class="ls-row" style="margin-top:10px"><button class="ls-btn small primary" data-act="ask-send" data-id="${ask.id}">Answer</button><button class="ls-btn small ghost" data-act="ask-skip" data-id="${ask.id}">Skip</button></div>` : `<div class="ls-msg-meta" style="margin-top:6px">Answered</div>`}
+      </div></div>`
     }
-    return `<div class="ls-msg"><span class="ls-ddface">${I.doodle}</span><div class="ls-dbody">
-      <div class="ls-dname">Doodle <span class="ls-sub">${clockTime(m.ts)}</span>${m.usage && (m.usage.prompt || m.usage.completion) ? `<span class="ls-usage">${fmtTok(m.usage.prompt)} in · ${fmtTok(m.usage.completion)} out</span>` : ''}</div>
-      ${m.reasoning ? `<details class="ls-reason"${live && !m.text ? ' open' : ''}><summary>Thinking</summary><pre>${esc(m.reasoning)}</pre></details>` : ''}
+    const usage = m.usage && (m.usage.prompt || m.usage.completion) ? ` · ${fmtTok(m.usage.prompt)} in / ${fmtTok(m.usage.completion)} out` : ''
+    const reasonOpen = S.openReasoning.has(m.id) || (live && !m.text)
+    return `<div class="ls-msg doodle">
+      <div class="ls-msg-meta"><b>Doodle</b> · ${clockTime(m.ts)}${usage}</div>
+      ${m.reasoning ? `<div class="ls-reasoning"><button class="ls-reasoning-toggle" data-act="reason-toggle" data-id="${m.id}"><span class="ls-caret${reasonOpen ? ' open' : ''}">${I.down}</span>Thinking</button>${reasonOpen ? `<div class="ls-reasoning-body">${esc(m.reasoning)}</div>` : ''}</div>` : ''}
       ${m.text ? `<div class="ls-dtext">${md(m.text)}</div>` : ''}
-      ${m.tools.length ? `<div class="ls-tools">${m.tools.map(t => `<div class="ls-toolev ${t.status}"><span class="ls-dot"></span><span>${esc(t.summary)}</span></div>`).join('')}</div>` : ''}
+      ${toolCard(m)}
       ${askHtml}
-      ${live && !ask?.questions.length ? `<span class="ls-typing"><i></i><i></i><i></i></span>` : ''}
+      ${live && !(ask && !ask.answers) ? `<div class="ls-thinking"><span class="ls-thinking-word">${m.text || m.tools.length ? 'Doodle is working' : 'Doodle is thinking'}</span><span class="ls-thinking-dots"><span>.</span><span>.</span><span>.</span></span></div>` : ''}
       ${m.error ? `<div class="ls-err">${esc(m.error)}</div>` : ''}
-      ${!live && !S.running ? `<button class="ls-btn small ghost" style="padding:0 4px" data-act="msg-delete" data-id="${m.id}" title="Delete message">${I.trash}</button>` : ''}
-    </div></div>`
+      ${!live ? `<div class="ls-msg-foot">${msgActions(m)}</div>` : ''}
+    </div>`
   }
 
   // ---------- overlays ----------
@@ -1504,6 +1542,9 @@ export function setup(ctx: SpindleFrontendContext) {
         renderThreadOnly()
         return
       }
+      case 'tool-toggle': if (S.openTools.has(id)) S.openTools.delete(id); else S.openTools.add(id); renderThreadOnly(); return
+      case 'reason-toggle': if (S.openReasoning.has(id)) S.openReasoning.delete(id); else S.openReasoning.add(id); renderThreadOnly(); return
+      case 'copy-msg': { const m = S.session?.messages.find(x => x.id === id); if (m) await copy(m.text); return }
       case 'msg-delete': if (S.session) send({ type: 'message_delete', sessionId: S.session.id, messageId: id }); return
     }
   })
@@ -1615,11 +1656,17 @@ export function setup(ctx: SpindleFrontendContext) {
 
   // ---------- fullscreen ----------
   let homeParent: Node | null = null
+  let homeNext: Node | null = null
   function setExpanded(next: boolean) {
     if (S.expanded === next) return
     S.expanded = next
-    if (next) { homeParent = root.parentNode; document.body.appendChild(root) }
-    else if (homeParent) { homeParent.appendChild(root); homeParent = null }
+    if (next) { homeParent = root.parentNode; homeNext = root.nextSibling; document.body.appendChild(root) }
+    else if (homeParent) {
+      if (homeNext && homeNext.parentNode === homeParent) homeParent.insertBefore(root, homeNext)
+      else homeParent.appendChild(root)
+      homeParent = null
+      homeNext = null
+    }
     render()
   }
   const onDocKey = (e: KeyboardEvent) => {
@@ -1766,7 +1813,9 @@ export function setup(ctx: SpindleFrontendContext) {
     window.removeEventListener('resize', onResize)
     document.removeEventListener('keydown', onDocKey)
     removeStyle()
-    root.remove()
+    if (S.expanded) setExpanded(false)
+    root.innerHTML = ''
+    root.classList.remove('ls')
     tab.destroy()
   }
 }

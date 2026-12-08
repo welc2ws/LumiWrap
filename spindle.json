@@ -1,10 +1,10 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "LumiSheet",
   "identifier": "lumisheet",
   "author": "welc2ws",
-  "github": "https://github.com/welc2ws/LumiSheet",
-  "homepage": "https://github.com/welc2ws/LumiSheet",
+  "github": "https://github.com/welc2ws/lumiwrap",
+  "homepage": "https://github.com/welc2ws/lumiwrap",
   "description": "",
   "permissions": [
     "generation",
