@@ -7,6 +7,8 @@ import {
   VERSION,
   blankEntry,
   blankProject,
+  bookById,
+  bookDisplayName,
   cardById,
   cardDisplayName,
   compileMarkdown,
@@ -123,7 +125,8 @@ async function loadCharacterInto(userId: string, p: Project, cardId: string | nu
   return { character: c, cardId: target }
 }
 
-async function loadWorldBookInto(userId: string, p: Project, worldBookId: string) {
+/** Loads a library lorebook into one of the project's books, or into a new book when `asNewBook`. */
+async function loadWorldBookInto(userId: string, p: Project, worldBookId: string, intoBookId: string | null = null, asNewBook = false) {
   const b = await spindle.world_books.get(worldBookId, userId)
   if (!b) throw new Error('That lorebook is gone.')
   const all: any[] = []
@@ -132,9 +135,21 @@ async function loadWorldBookInto(userId: string, p: Project, worldBookId: string
     all.push(...page.data)
     if (all.length >= page.total || !page.data.length) break
   }
+  // a library book already linked to one of ours is refreshed in place
+  const already = p.lorebooks.find(x => x.worldBookId === b.id)
+  let target = already ?? (asNewBook ? null : ops.needBook(p, intoBookId))
+  if (!target) {
+    // the first book is reused while it is still empty and unnamed
+    const first = p.lorebooks[0]
+    target = !first.entries.length && !first.name && !first.worldBookId ? first : await ops.addBook(you(userId), p, b.name)
+  }
+  const book = target
   await ops.replaceLore(you(userId), p, `Loaded lorebook "${b.name}" (${all.length} entries)`, () => {
-    p.lore = { name: b.name, worldBookId: b.id, linkToCharacter: p.lore.linkToCharacter, entries: all.map(entryFromRemote) }
+    book.name = b.name
+    book.worldBookId = b.id
+    book.entries = all.map(entryFromRemote)
   })
+  return book
 }
 
 // ---------- apply ----------
@@ -168,38 +183,40 @@ async function applyPreview(userId: string, p: Project) {
   const formats = await store.loadFormats(userId)
   const cards = []
   for (const card of p.cards) cards.push(await previewCard(userId, p, card, formats))
-  const entries: ApplyEntry[] = []
-  const remoteOnly: RemoteOnly[] = []
-  let book: { id: string; name: string } | null = null
-  if (p.lore.worldBookId) {
-    const b = await spindle.world_books.get(p.lore.worldBookId, userId).catch(() => null)
-    if (b) book = { id: b.id, name: b.name }
-  }
-  const remote = new Map<string, any>()
-  if (book) {
-    const page = await spindle.world_books.entries.list(book.id, { limit: 1000, userId })
-    for (const e of page.data) remote.set(e.id, e)
-  }
-  for (const e of p.lore.entries) {
-    const r = e.remoteId ? remote.get(e.remoteId) : null
-    if (!r) { entries.push({ id: e.id, title: e.title || 'Untitled entry', action: 'create' }); continue }
-    const same = r.content === e.content.trim() && r.comment === e.title && r.key.join(',') === splitKeys(e.keys).join(',') &&
-      r.keysecondary.join(',') === splitKeys(e.secondary).join(',') && r.constant === e.constant && r.disabled === e.disabled &&
-      r.position === e.position && r.depth === e.depth && r.order_value === e.order && r.probability === e.probability
-    entries.push({ id: e.id, title: e.title || 'Untitled entry', action: same ? 'same' : 'update' })
-  }
   const relOn = p.rel.output === 'lore' && p.rel.links.length > 0
-  if (relOn) {
-    const r = p.rel.loreRemoteId ? remote.get(p.rel.loreRemoteId) : null
-    entries.push({ id: 'rel', title: 'Relationships (from the graph)', action: !r ? 'create' : r.content === relText(p) ? 'same' : 'update' })
+  const books = []
+  for (const lb of p.lorebooks) {
+    const isFirst = lb === p.lorebooks[0]
+    const entries: ApplyEntry[] = []
+    const remoteOnly: RemoteOnly[] = []
+    let book: { id: string; name: string } | null = null
+    if (lb.worldBookId) {
+      const b = await spindle.world_books.get(lb.worldBookId, userId).catch(() => null)
+      if (b) book = { id: b.id, name: b.name }
+    }
+    const remote = new Map<string, any>()
+    if (book) {
+      const page = await spindle.world_books.entries.list(book.id, { limit: 1000, userId })
+      for (const e of page.data) remote.set(e.id, e)
+    }
+    for (const e of lb.entries) {
+      const r = e.remoteId ? remote.get(e.remoteId) : null
+      if (!r) { entries.push({ id: e.id, title: e.title || 'Untitled entry', action: 'create' }); continue }
+      const same = r.content === e.content.trim() && r.comment === e.title && r.key.join(',') === splitKeys(e.keys).join(',') &&
+        r.keysecondary.join(',') === splitKeys(e.secondary).join(',') && r.constant === e.constant && r.disabled === e.disabled &&
+        r.position === e.position && r.depth === e.depth && r.order_value === e.order && r.probability === e.probability
+      entries.push({ id: e.id, title: e.title || 'Untitled entry', action: same ? 'same' : 'update' })
+    }
+    if (isFirst && relOn) {
+      const r = p.rel.loreRemoteId ? remote.get(p.rel.loreRemoteId) : null
+      entries.push({ id: 'rel', title: 'Relationships (from the graph)', action: !r ? 'create' : r.content === relText(p) ? 'same' : 'update' })
+    }
+    const localRemote = new Set([...lb.entries.map(e => e.remoteId), isFirst ? p.rel.loreRemoteId : null].filter(Boolean))
+    for (const [id, e] of remote) if (!localRemote.has(id)) remoteOnly.push({ id, title: e.comment || 'Untitled entry' })
+    if (!entries.length && !remoteOnly.length) continue
+    books.push({ bookId: lb.id, book, bookName: bookDisplayName(p, lb), entries, remoteOnly, link: lb.linkToCharacter })
   }
-  const localRemote = new Set([...p.lore.entries.map(e => e.remoteId), p.rel.loreRemoteId].filter(Boolean))
-  for (const [id, e] of remote) if (!localRemote.has(id)) remoteOnly.push({ id, title: e.comment || 'Untitled entry' })
-  return {
-    projectId: p.id,
-    cards,
-    lore: { book, bookName: p.lore.name || `${p.name} lore`, entries, remoteOnly, link: p.lore.linkToCharacter },
-  }
+  return { projectId: p.id, cards, books }
 }
 
 function entryDto(e: LoreEntry) {
@@ -215,7 +232,7 @@ function entryDto(e: LoreEntry) {
 
 interface CardChoice { cardId: string; fields: string[]; avatar: boolean }
 
-async function applyCommit(userId: string, p: Project, choice: { cards: CardChoice[]; lore: boolean; deleteRemote: string[] }) {
+async function applyCommit(userId: string, p: Project, choice: { cards: CardChoice[]; books: string[]; deleteRemote: string[] }) {
   const formats = await store.loadFormats(userId)
   const done: string[] = []
   const applied: Array<{ id: string; worldBookIds: string[] }> = []
@@ -247,48 +264,53 @@ async function applyCommit(userId: string, p: Project, choice: { cards: CardChoi
       done.push(`set ${label}'s avatar`)
     }
     if (character) {
-      card.lastApplied = { at: Date.now(), characterId: character.id, worldBookId: p.lore.worldBookId }
+      card.lastApplied = { at: Date.now(), characterId: character.id, worldBookId: p.lorebooks[0]?.worldBookId ?? null }
       applied.push({ id: character.id, worldBookIds: character.world_book_ids })
     }
   }
   const relOn = p.rel.output === 'lore' && p.rel.links.length > 0
-  if (choice.lore && (p.lore.entries.length || relOn)) {
-    let bookId = p.lore.worldBookId
+  const want = new Set(choice.books)
+  let made = 0, updated = 0, linked = 0
+  for (const lb of p.lorebooks) {
+    const isFirst = lb === p.lorebooks[0]
+    if (!want.has(lb.id) || !(lb.entries.length || (isFirst && relOn))) continue
+    let bookId = lb.worldBookId
     if (bookId && !(await spindle.world_books.get(bookId, userId).catch(() => null))) bookId = null
+    const name = bookDisplayName(p, lb)
     if (!bookId) {
-      const b = await spindle.world_books.create({ name: p.lore.name || `${p.name} lore`, description: '' }, userId)
+      const b = await spindle.world_books.create({ name, description: '' }, userId)
       bookId = b.id
-      p.lore.worldBookId = b.id
-      if (!p.lore.name) p.lore.name = b.name
+      lb.worldBookId = b.id
+      if (!lb.name) lb.name = b.name
       done.push(`created lorebook "${b.name}"`)
-    } else if (p.lore.name) {
-      await spindle.world_books.update(bookId, { name: p.lore.name } as any, userId).catch(() => {})
+    } else {
+      await spindle.world_books.update(bookId, { name } as any, userId).catch(() => {})
     }
-    let made = 0, updated = 0
+    const target = bookId
     const sync = async (e: LoreEntry, remoteId: string | null) => {
       if (remoteId) {
         const ok = await spindle.world_books.entries.update(remoteId, entryDto(e) as any, userId).then(() => true).catch(() => false)
         if (ok) { updated++; return remoteId }
       }
-      const created = await spindle.world_books.entries.create(bookId!, entryDto(e) as any, userId)
+      const created = await spindle.world_books.entries.create(target, entryDto(e) as any, userId)
       made++
       return created.id
     }
-    for (const e of p.lore.entries) e.remoteId = await sync(e, e.remoteId)
-    if (relOn) p.rel.loreRemoteId = await sync({ ...blankEntry('rel', 'blank', 'Relationships'), constant: true, content: relText(p) }, p.rel.loreRemoteId)
-    for (const id of choice.deleteRemote) await spindle.world_books.entries.delete(id, userId).catch(() => {})
-    if (made || updated) done.push(`${made ? `added ${made} ` : ''}${made && updated ? 'and ' : ''}${updated ? `synced ${updated} ` : ''}lore entr${made + updated === 1 ? 'y' : 'ies'}`)
-    if (choice.deleteRemote.length) done.push(`deleted ${choice.deleteRemote.length} old entr${choice.deleteRemote.length === 1 ? 'y' : 'ies'}`)
-    if (p.lore.linkToCharacter) {
-      let linked = 0
+    for (const e of lb.entries) e.remoteId = await sync(e, e.remoteId)
+    if (isFirst && relOn) p.rel.loreRemoteId = await sync({ ...blankEntry('rel', 'blank', 'Relationships'), constant: true, content: relText(p) }, p.rel.loreRemoteId)
+    if (lb.linkToCharacter) {
       for (const a of applied) {
-        if (a.worldBookIds.includes(bookId)) continue
-        await spindle.characters.update(a.id, { world_book_ids: [...a.worldBookIds, bookId] }, userId)
+        if (a.worldBookIds.includes(target)) continue
+        a.worldBookIds = [...a.worldBookIds, target]
+        await spindle.characters.update(a.id, { world_book_ids: a.worldBookIds }, userId)
         linked++
       }
-      if (linked) done.push(`attached the lorebook to ${linked} character${linked === 1 ? '' : 's'}`)
     }
   }
+  for (const id of choice.deleteRemote) await spindle.world_books.entries.delete(id, userId).catch(() => {})
+  if (made || updated) done.push(`${made ? `added ${made} ` : ''}${made && updated ? 'and ' : ''}${updated ? `synced ${updated} ` : ''}lore entr${made + updated === 1 ? 'y' : 'ies'}`)
+  if (choice.deleteRemote.length) done.push(`deleted ${choice.deleteRemote.length} old entr${choice.deleteRemote.length === 1 ? 'y' : 'ies'}`)
+  if (linked) done.push(`attached ${linked} lorebook link${linked === 1 ? '' : 's'} to characters`)
   await store.saveProject(userId, p, true)
   const summary = done.length ? done.join(', ') : 'nothing to change'
   await store.record(userId, p.id, { author: 'you', kind: 'apply', target: 'project:apply', label: `Applied to library: ${summary}`, before: '', after: '', sessionId: null })
@@ -344,10 +366,13 @@ async function importCardFile(userId: string, name: string, b64: string, intoPro
   }
   fillFromCard(doc, card, () => uid('g'))
   doc.avatar = avatar
-  const book = card.character_book
-  if (book && Array.isArray(book.entries)) {
-    if (!p.lore.name) p.lore.name = book.name || ''
-    p.lore.entries.push(...book.entries.map(entryFromCardBook))
+  const cb = card.character_book
+  if (cb && Array.isArray(cb.entries) && cb.entries.length) {
+    // a fresh project fills its first book; an extra card brings its book in as a new one
+    const first = p.lorebooks[0]
+    const target = !first.entries.length && !first.worldBookId ? first : await ops.addBook(you(userId), p, cb.name || `${card.name} lore`)
+    if (!target.name) target.name = cb.name || ''
+    target.entries.push(...cb.entries.map(entryFromCardBook))
   }
   await store.saveProject(userId, p, true)
   await store.record(userId, p.id, { author: 'you', kind: 'import', target: 'project:file', label: `Imported ${name}`, before: '', after: '', sessionId: null })
@@ -472,11 +497,18 @@ async function handle(msg: any, userId: string) {
         case 'move_section': await ops.moveSection(c, p, String(o.id), Number(o.to)); break
         case 'add_greeting': await ops.addGreeting(c, p, o.cardId ?? null, ''); break
         case 'remove_greeting': await ops.removeGreeting(c, p, String(o.id)); break
-        case 'add_entry': await ops.addEntry(c, p, String(o.template || 'blank'), String(o.title || '')); break
+        case 'add_entry': await ops.addEntry(c, p, String(o.template || 'blank'), String(o.title || ''), undefined, o.bookId ?? null); break
+        case 'add_book': {
+          const b = await ops.addBook(c, p, String(o.name || ''))
+          send(userId, { type: 'focus_book', projectId: p.id, bookId: b.id })
+          break
+        }
+        case 'remove_book': await ops.removeBook(c, p, String(o.bookId)); break
+        case 'entry_to_book': await ops.moveEntryToBook(c, p, String(o.id), String(o.bookId)); break
         case 'remove_entry': await ops.removeEntry(c, p, String(o.id)); break
         case 'move_entry': await ops.moveEntry(c, p, String(o.id), Number(o.to)); break
         case 'entry_opt': await ops.setEntryOpt(c, p, String(o.id), String(o.key), o.value); break
-        case 'lore_opt': await ops.setLoreOpt(c, p, o.key, o.value); break
+        case 'lore_opt': await ops.setLoreOpt(c, p, o.key, o.value, o.bookId ?? null); break
         case 'set_format': {
           const f = (await store.loadFormats(userId)).find(x => x.id === o.formatId)
           if (!f) throw new Error('Unknown format.')
@@ -491,16 +523,23 @@ async function handle(msg: any, userId: string) {
           if (o.asNewCard && cardId) send(userId, { type: 'focus_card', projectId: p.id, cardId })
           break
         }
-        case 'load_world_book': await loadWorldBookInto(userId, p, String(o.worldBookId)); break
+        case 'load_world_book': {
+          const b = await loadWorldBookInto(userId, p, String(o.worldBookId), o.bookId ?? null, o.asNewBook === true)
+          send(userId, { type: 'focus_book', projectId: p.id, bookId: b.id })
+          break
+        }
         case 'unlink_character':
           await ops.replaceCard(c, p, o.cardId ?? null, 'Switched to making a new card', card => { card.mode = 'new'; card.characterId = null; card.characterName = '' })
           break
         case 'unlink_lorebook':
-          await ops.replaceLore(c, p, 'Detached the lorebook (next apply makes a new one)', () => {
-            p.lore.worldBookId = null
-            for (const e of p.lore.entries) e.remoteId = null
-            p.rel.loreRemoteId = null
-          })
+          {
+            const book = ops.needBook(p, o.bookId ?? null)
+            await ops.replaceLore(c, p, `Detached ${bookDisplayName(p, book)} (next apply makes a new one)`, () => {
+              book.worldBookId = null
+              for (const e of book.entries) e.remoteId = null
+              if (book === p.lorebooks[0]) p.rel.loreRemoteId = null
+            })
+          }
           break
         case 'add_card': {
           const formats = await store.loadFormats(userId)
@@ -631,7 +670,7 @@ async function handle(msg: any, userId: string) {
       const p = await needProject(userId, msg.projectId)
       const summary = await applyCommit(userId, p, {
         cards: Array.isArray(msg.cards) ? msg.cards.map((x: any) => ({ cardId: String(x.cardId), fields: Array.isArray(x.fields) ? x.fields.map(String) : [], avatar: x.avatar === true })) : [],
-        lore: msg.lore === true,
+        books: Array.isArray(msg.books) ? msg.books.map(String) : [],
         deleteRemote: Array.isArray(msg.deleteRemote) ? msg.deleteRemote.map(String) : [],
       })
       send(userId, { type: 'applied', projectId: p.id, summary })
@@ -647,7 +686,10 @@ async function handle(msg: any, userId: string) {
       const base = slug(cardDisplayName(card))
       if (msg.kind === 'md') send(userId, { type: 'download', name: `${slug(p.name)}.md`, mime: 'text/markdown', text: compileMarkdown(p, formats) })
       else if (msg.kind === 'card_json') send(userId, { type: 'download', name: `${base}.json`, mime: 'application/json', text: JSON.stringify(cardJson(p, card, formats), null, 2) })
-      else if (msg.kind === 'lore_json') send(userId, { type: 'download', name: `${slug(p.lore.name || p.name)}-lorebook.json`, mime: 'application/json', text: JSON.stringify(loreBookJson(p), null, 2) })
+      else if (msg.kind === 'lore_json') {
+        const book = bookById(p, msg.bookId) ?? p.lorebooks[0]
+        send(userId, { type: 'download', name: `${slug(bookDisplayName(p, book))}-lorebook.json`, mime: 'application/json', text: JSON.stringify(loreBookJson(p, book), null, 2) })
+      }
       else if (msg.kind === 'card_png') {
         if (!card.avatar) throw new Error('Add an avatar image first. The PNG card is the avatar with the card data inside.')
         const { bytes, mime } = dataUrlBytes(card.avatar)
@@ -769,6 +811,14 @@ async function handle(msg: any, userId: string) {
       send(userId, { type: 'session', session: s, running: doodle.isRunning(s.id) })
       return
     }
+    case 'session_mode': {
+      const s = await store.loadSession(userId, String(msg.id))
+      if (!s) return
+      s.mode = msg.mode === 'plan' ? 'plan' : 'build'
+      await store.saveSession(userId, s)
+      send(userId, { type: 'session', session: s, running: doodle.isRunning(s.id) })
+      return
+    }
     case 'compact_now': {
       const s = await store.loadSession(userId, String(msg.id))
       if (!s) return
@@ -802,6 +852,7 @@ async function handle(msg: any, userId: string) {
         if (!p.defaultSessionId) p.defaultSessionId = s.id
       }
       if (doodle.isRunning(s.id)) throw new Error('Doodle is still working. Wait or press stop.')
+      if (msg.mode === 'plan' || msg.mode === 'build') s.mode = msg.mode
       if (!s.projectIds.includes(p.id)) s.projectIds.push(p.id)
       if (!p.sessionIds.includes(s.id)) p.sessionIds.push(s.id)
       const atts: Attachment[] = []

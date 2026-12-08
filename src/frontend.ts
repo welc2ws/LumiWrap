@@ -2,6 +2,12 @@ import type { SpindleFrontendContext } from 'lumiverse-spindle-types'
 import {
   CARD_TEXT_FIELDS,
   cardById,
+  allEntries,
+  bookById,
+  bookDisplayName,
+  findEntry,
+  type LoreBook,
+  type LoreEntry,
   cardDisplayName,
   cardOfTarget,
   compileProjectCard,
@@ -44,9 +50,9 @@ type Tab = 'sheet' | 'lore' | 'rel' | 'output' | 'doodle' | 'history'
 type Overlay =
   | { kind: 'projects' }
   | { kind: 'picker'; mode: 'edit' | 'new' | 'add'; search: string; results: any[] | null; withLore: boolean; total: number }
-  | { kind: 'books'; results: any[] | null }
+  | { kind: 'books'; results: any[] | null; asNew: boolean }
   | { kind: 'pin'; results: any[] | null; chat: any | null; length: number | null; from: number; to: number; onlyCard: boolean }
-  | { kind: 'apply'; preview: any | null; busy: boolean; cards: Map<string, { on: boolean; fields: Set<string>; avatar: boolean }>; lore: boolean; deleteRemote: Set<string>; note: string }
+  | { kind: 'apply'; preview: any | null; busy: boolean; cards: Map<string, { on: boolean; fields: Set<string>; avatar: boolean }>; books: Set<string>; deleteRemote: Set<string>; note: string }
   | { kind: 'settings'; section: string }
   | { kind: 'format'; draft: Format }
   | { kind: 'prompt'; text: string | null }
@@ -114,6 +120,10 @@ export function setup(ctx: SpindleFrontendContext) {
     outCardId: null as string | null,
     renaming: null as { kind: 'project' | 'session'; id: string } | null,
     editingMsg: null as { id: string; text: string } | null,
+    activeBookId: null as string | null,
+    relView: { z: 1, cx: 320, cy: 205, tall: false },
+    closedReasoning: new Set<string>(),
+    planNext: false,
     compacting: false,
   }
 
@@ -163,6 +173,8 @@ export function setup(ctx: SpindleFrontendContext) {
   const fmtOf = (c: CardDoc) => S.formats.find(f => f.id === c.formatId)
   /** The card the Sheet is showing. */
   const ac = (p: Project): CardDoc => cardById(p, S.activeCardId) ?? p.cards[0]
+  /** The lorebook the Lore tab is showing. */
+  const ab = (p: Project): LoreBook => bookById(p, S.activeBookId) ?? p.lorebooks[0]
   const wide = () => S.expanded && window.innerWidth >= 1050
   const proposalFor = (p: Project, target: string) => p.proposals.find(x => x.target === target)
 
@@ -265,7 +277,7 @@ export function setup(ctx: SpindleFrontendContext) {
     const f = snapFocus()
     const mainScroll = (root.querySelector('[data-pane="main"]') as HTMLElement | null)?.scrollTop ?? 0
     const thread = root.querySelector('.ls-thread-list') as HTMLElement | null
-    const threadAtBottom = !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60
+    const threadAtBottom = !thread || stick
     const threadScroll = thread?.scrollTop ?? 0
     const overlayScroll = (root.querySelector('.ls-obody') as HTMLElement | null)?.scrollTop ?? 0
 
@@ -312,13 +324,30 @@ export function setup(ctx: SpindleFrontendContext) {
   root.addEventListener('focusout', () => setTimeout(fitKeyboard, 300))
   let pendingFocus: string | null = null
 
+  // Follow new text only while the reader is at the bottom; scrolling up stops the follow until they come back down.
+  let stick = true
+  root.addEventListener('scroll', e => {
+    const el = e.target as HTMLElement
+    if (el?.classList?.contains('ls-thread-list')) stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+  }, true)
+
   function renderThreadOnly() {
-    const lists = root.querySelectorAll('.ls-thread-list')
+    const lists = root.querySelectorAll<HTMLElement>('.ls-thread-list')
     if (!lists.length) { render(); return }
+    const sess = S.session
+    const last = sess?.messages[sess.messages.length - 1]
     lists.forEach(el => {
-      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
-      el.innerHTML = threadHtml()
-      if (atBottom) el.scrollTop = el.scrollHeight
+      const keep = el.scrollTop
+      const reason = last ? (el.querySelector(`[data-rb="${CSS.escape(last.id)}"]`) as HTMLElement | null) : null
+      const reasonAtEnd = !reason || reason.scrollHeight - reason.scrollTop - reason.clientHeight < 30
+      const node = last ? el.querySelector(`[data-mid="${CSS.escape(last.id)}"]`) : null
+      // only the message that is changing is redrawn, so nothing above it moves
+      if (node && last && last.role === 'assistant' && !S.approvals.length) node.outerHTML = doodleMsg(last, true)
+      else el.innerHTML = threadHtml()
+      if (stick) el.scrollTop = el.scrollHeight
+      else el.scrollTop = keep
+      const rb = last ? (el.querySelector(`[data-rb="${CSS.escape(last.id)}"]`) as HTMLElement | null) : null
+      if (rb && reasonAtEnd) rb.scrollTop = rb.scrollHeight
     })
     const btn = root.querySelector('[data-act="send"],[data-act="stop"]') as HTMLButtonElement | null
     if (btn) {
@@ -589,26 +618,46 @@ export function setup(ctx: SpindleFrontendContext) {
   }
 
   // ---------- lore ----------
+  function bookStrip(p: Project, active: LoreBook) {
+    const pills = p.lorebooks.map(b => {
+      const props = p.proposals.filter(x => x.target.startsWith('lore:') && b.entries.some(e => e.id === x.target.split(':')[1])).length
+      return `<button class="ls-cpill${b.id === active.id ? ' on' : ''}" data-act="book-pick" data-id="${b.id}" title="${esc(bookDisplayName(p, b))}">
+        <span class="ls-cpill-av">${I.book}</span><span class="ls-cpill-name">${esc(bookDisplayName(p, b))}</span><span class="ls-sub">${b.entries.length}</span>${props ? `<span class="ls-badge">${props}</span>` : ''}</button>`
+    }).join('')
+    const add = `<span style="position:relative;flex:none"><button class="ls-cpill add" data-act="menu" data-menu="add-book" title="Add a lorebook to this project">${I.plus}<span class="ls-cpill-name">Book</span></button>
+      ${S.menu === 'add-book' ? `<div class="ls-menu right">
+        <button data-act="book-add">${I.plus} Blank lorebook</button>
+        <button data-act="open-books" data-new="1">${I.folder} From your library</button>
+      </div>` : ''}</span>`
+    return `<div class="ls-cstripwrap"><div class="ls-cstrip" role="tablist" aria-label="Lorebooks in this project">${pills}</div>${add}</div>`
+  }
+
   function loreTab(p: Project) {
     const authors = lastAuthors()
+    const book = ab(p)
+    const bid = book.id
+    const entries = book.entries
+    const multi = p.lorebooks.length > 1
     let html = `<div class="ls-toolbar">
-        <button class="ls-btn small" data-act="open-books" title="Load a lorebook from your library">${I.folder}<span class="ls-lbl">Load</span></button>
-        <label class="ls-check small" title="Attach this lorebook to every character you apply"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? 'checked' : ''}> Attach</label>
-        <span class="ls-meta">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? 'y' : 'ies'} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))}</span>
+        <button class="ls-btn small" data-act="open-books" title="Replace this book's entries with a lorebook from your library">${I.folder}<span class="ls-lbl">Load</span></button>
+        <label class="ls-check small" title="Attach this lorebook to every character you apply"><input type="checkbox" data-change="lore-link" data-book="${bid}" ${book.linkToCharacter ? 'checked' : ''}> Attach</label>
+        <span class="ls-meta">${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} · ~${fmtTok(entries.reduce((n, e) => n + estTokens(e.content), 0))}</span>
         <span class="ls-grow"></span>
         <button class="ls-btn small primary" data-act="open-apply">${I.apply}<span class="ls-lbl">Apply</span></button>
       </div>
+      ${bookStrip(p, book)}
       <div class="ls-doc">
-      <input class="ls-title" data-fkey="lorebook:name" data-target="lorebook:name" value="${esc(p.lore.name)}" placeholder="${esc(p.name + ' lore')}">
+      <input class="ls-title" data-fkey="lorebook:${bid}:name" data-target="lorebook:${bid}:name" value="${esc(book.name)}" placeholder="${esc(bookDisplayName(p, { ...book, name: '' }))}">
       <div class="ls-byline">
-        ${p.lore.worldBookId
-          ? `<span class="ls-meta">${I.link} Synced with a library lorebook</span>${S.armed === 'detach' ? `<button class="ls-link danger" data-act="unlink-lorebook">Sure? Detach</button>` : `<button class="ls-link" data-act="arm" data-arm="detach">Detach</button>`}`
+        ${book.worldBookId
+          ? `<span class="ls-meta">${I.link} Synced with a library lorebook</span>${S.armed === 'detach:' + bid ? `<button class="ls-link danger" data-act="unlink-lorebook" data-book="${bid}">Sure? Detach</button>` : `<button class="ls-link" data-act="arm" data-arm="detach:${bid}">Detach</button>`}`
           : `<span class="ls-meta">${I.plus} A new lorebook is made when you apply</span>`}
+        ${multi ? (S.armed === 'book:' + bid ? `<button class="ls-link danger" data-act="book-remove" data-book="${bid}">Sure? Remove this lorebook and its ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}</button>` : `<button class="ls-link danger" data-act="arm" data-arm="book:${bid}">${I.trash} Remove lorebook</button>`) : ''}
       </div>`
-    const props = p.proposals.filter(x => x.target.startsWith('lore:'))
+    const props = p.proposals.filter(x => x.target.startsWith('lore:') && entries.some(e => e.id === x.target.split(':')[1]))
     if (props.length) html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> lore suggestion${props.length === 1 ? '' : 's'} waiting.</span><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="lore">Keep all</button></div>`
-    if (!p.lore.entries.length) html += `<div class="ls-callout">${I.book}<div>No entries yet. Entries load into the prompt when their keywords come up in chat, or always if you make them constant.</div></div>`
-    p.lore.entries.forEach((e, i) => {
+    if (!entries.length) html += `<div class="ls-callout">${I.book}<div>No entries yet. Entries load into the prompt when their keywords come up in chat, or always if you make them constant.</div></div>`
+    entries.forEach((e, i) => {
       const open = S.openEntries.has(e.id)
       const keys = splitKeys(e.keys)
       const hasProp = p.proposals.some(x => x.target.startsWith(`lore:${e.id}:`))
@@ -643,7 +692,8 @@ export function setup(ctx: SpindleFrontendContext) {
             <span class="ls-sub">Template: ${esc(LORE_TEMPLATES.find(t => t.id === e.template)?.label ?? 'Blank')}${e.remoteId ? ' · synced' : ''}</span>
             <span class="ls-grow"></span>
             <button class="ls-btn small ghost" data-act="entry-up" data-id="${e.id}" ${i === 0 ? 'disabled' : ''}>${I.up}</button>
-            <button class="ls-btn small ghost" data-act="entry-down" data-id="${e.id}" ${i === p.lore.entries.length - 1 ? 'disabled' : ''}>${I.down}</button>
+            <button class="ls-btn small ghost" data-act="entry-down" data-id="${e.id}" ${i === entries.length - 1 ? 'disabled' : ''}>${I.down}</button>
+            ${multi ? `<select class="ls-select" style="max-width:130px" data-change="entry-book" data-id="${e.id}" title="Move to another lorebook"><option value="">Move to…</option>${p.lorebooks.filter(b => b.id !== bid).map(b => `<option value="${b.id}">${esc(bookDisplayName(p, b))}</option>`).join('')}</select>` : ''}
             ${armBtn('ent:' + e.id, `${I.trash} Delete`, 'entry-remove', `data-id="${e.id}"`)}
           </div>
         </div>` : ''}
@@ -698,9 +748,20 @@ export function setup(ctx: SpindleFrontendContext) {
     return Math.min(2, Math.max(1, GW / Math.max(w, 200)))
   }
 
+  /** Pixel size of the map and the slice of the drawing it shows (zoom and pan). */
+  function graphView() {
+    const w = Math.max(220, ((root.querySelector('.ls-doc') as HTMLElement | null)?.clientWidth || root.clientWidth || GW) - (S.expanded ? 48 : 24))
+    const h = S.relView.tall ? Math.max(320, Math.round((root.clientHeight || window.innerHeight) - 210)) : Math.round(Math.min(w * 0.72, 470))
+    const v = S.relView
+    const vbW = (GW + 100) / v.z * Math.max(1, (w / h) / ((GW + 100) / (GH + 40)))
+    const vbH = vbW * h / w
+    return { w, h, x: v.cx - vbW / 2, y: v.cy - vbH / 2, vbW, vbH }
+  }
+
   function relSvg(p: Project) {
     const pos = autoLayout(p)
     const k = graphScale()
+    const gv = graphView()
     const nodeR = Math.round(26 * k)
     const lines = p.rel.links.map(l => {
       const a = pos[l.from], b = pos[l.to]
@@ -738,7 +799,7 @@ export function setup(ctx: SpindleFrontendContext) {
         <text y="${nodeR + 16 * k}" text-anchor="middle" class="ls-gname" data-nm="${id}">${esc(short)}</text>
       </g>`
     }).join('')
-    return `<svg class="ls-graph" viewBox="-50 -16 ${GW + 100} ${GH + 40}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Relationship map" style="--k:${k.toFixed(2)}">
+    return `<svg class="ls-graph" viewBox="${gv.x.toFixed(1)} ${gv.y.toFixed(1)} ${gv.vbW.toFixed(1)} ${gv.vbH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Relationship map" style="--k:${k.toFixed(2)};height:${gv.h}px">
       <defs>
         <marker id="ls-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ls-garrow"/></marker>
         <marker id="ls-arrow-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ls-garrow"/></marker>
@@ -768,8 +829,14 @@ export function setup(ctx: SpindleFrontendContext) {
       <h1 class="ls-title">Relationships</h1>
       <div class="ls-byline"><span class="ls-meta">${p.cards.length} card${p.cards.length === 1 ? '' : 's'} · ${p.rel.nodes.length} other ${p.rel.nodes.length === 1 ? 'person' : 'people'} · ${p.rel.links.length} link${p.rel.links.length === 1 ? '' : 's'}</span></div>`
     if (props.length) html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> suggestion${props.length === 1 ? '' : 's'} on the map.</span><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="rel">Keep all</button></div>`
-    html += `<div class="ls-graphwrap">${relSvg(p)}
-      <p class="ls-gnote">${S.relSel ? `<b>${esc(nodeName(p, S.relSel))}</b> picked. Tap someone else to link them.` : 'Tap two people to link them. Drag to move.'}</p></div>`
+    html += `<div class="ls-graphwrap${S.relView.tall ? ' tall' : ''}">${relSvg(p)}
+      <div class="ls-gzoom">
+        <button class="ls-icon" data-act="g-zoom" data-d="1.25" title="Zoom in">${I.plus}</button>
+        <button class="ls-icon" data-act="g-zoom" data-d="0.8" title="Zoom out"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+        <button class="ls-icon" data-act="g-fit" title="Fit everyone in view">${I.graph}</button>
+        <button class="ls-icon" data-act="g-tall" title="${S.relView.tall ? 'Smaller map' : 'Bigger map'}">${S.relView.tall ? I.collapse : I.expand}</button>
+      </div>
+      <p class="ls-gnote">${S.relSel ? `<b>${esc(nodeName(p, S.relSel))}</b> picked. Tap someone else to link them.` : `Tap two people to link them. Drag people to move them, drag empty space to pan, ${window.matchMedia?.('(pointer: coarse)').matches ? 'pinch' : 'Ctrl+scroll'} or the buttons to zoom.`}</p></div>`
     html += `<div class="ls-relbuild">
         <select class="ls-select" data-change="rel-from" aria-label="From">${opt(d.from)}</select>
         <button class="ls-icon" data-act="rel-swapdraft" title="Swap">${I.swap}</button>
@@ -811,6 +878,104 @@ export function setup(ctx: SpindleFrontendContext) {
     return html
   }
 
+  /** Centers and zooms the map so everyone fits. */
+  function fitGraph(p: Project) {
+    const pos = Object.values(autoLayout(p))
+    if (!pos.length) { S.relView = { ...S.relView, z: 1, cx: GW / 2, cy: GH / 2 }; return }
+    const xs = pos.map(q => q.x), ys = pos.map(q => q.y)
+    const minX = Math.min(...xs) - 70, maxX = Math.max(...xs) + 70, minY = Math.min(...ys) - 60, maxY = Math.max(...ys) + 80
+    S.relView = { ...S.relView, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, z: 1 }
+    const gv = graphView()
+    S.relView.z = Math.max(0.3, Math.min(3, Math.min(gv.vbW / (maxX - minX), gv.vbH / (maxY - minY))))
+  }
+
+  function redrawGraph(p: Project) {
+    const old = root.querySelector('svg.ls-graph')
+    if (!old) { render(); return }
+    const holder = document.createElement('div')
+    holder.innerHTML = relSvg(p)
+    old.replaceWith(holder.firstElementChild!)
+  }
+
+  function zoomGraph(p: Project, factor: number, clientX?: number, clientY?: number) {
+    const svg = root.querySelector('svg.ls-graph') as SVGSVGElement | null
+    const v = S.relView
+    const nz = Math.max(0.3, Math.min(4, v.z * factor))
+    if (svg && clientX !== undefined && clientY !== undefined) {
+      // keep the point under the pointer still
+      const r = svg.getBoundingClientRect()
+      const gv = graphView()
+      const ux = gv.x + (clientX - r.left) / r.width * gv.vbW
+      const uy = gv.y + (clientY - r.top) / r.height * gv.vbH
+      const f = v.z / nz
+      v.cx = ux + (v.cx - ux) * f
+      v.cy = uy + (v.cy - uy) * f
+    }
+    v.z = nz
+    redrawGraph(p)
+  }
+
+  root.addEventListener('wheel', e => {
+    const svg = (e.target as Element).closest?.('svg.ls-graph')
+    if (!svg || !S.project || !(e.ctrlKey || e.metaKey)) return
+    e.preventDefault()
+    zoomGraph(S.project, Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY)
+  }, { passive: false })
+
+  // two-finger pinch and background panning on the map
+  const touches = new Map<number, { x: number; y: number }>()
+  let pan: { sx: number; sy: number; cx: number; cy: number; moved: boolean } | null = null
+  let pinch: { d: number; z: number } | null = null
+  root.addEventListener('pointerdown', e => {
+    const svg = (e.target as Element).closest?.('svg.ls-graph')
+    if (!svg || !S.project) return
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()]
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: S.relView.z }
+      drag = null
+      pan = null
+      return
+    }
+    if (!(e.target as Element).closest('[data-node]') && !(e.target as Element).closest('.ls-gl')) {
+      pan = { sx: e.clientX, sy: e.clientY, cx: S.relView.cx, cy: S.relView.cy, moved: false }
+      ;(svg as Element).setPointerCapture?.(e.pointerId)
+    }
+  })
+  root.addEventListener('pointermove', e => {
+    if (!S.project) return
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pinch && touches.size === 2) {
+      const [a, b] = [...touches.values()]
+      const d = Math.hypot(a.x - b.x, a.y - b.y)
+      const target = Math.max(0.3, Math.min(4, pinch.z * d / Math.max(pinch.d, 1)))
+      zoomGraph(S.project, target / S.relView.z, (a.x + b.x) / 2, (a.y + b.y) / 2)
+      return
+    }
+    if (!pan) return
+    const svg = root.querySelector('svg.ls-graph')
+    if (!svg) return
+    const r = svg.getBoundingClientRect()
+    const gv = graphView()
+    const dx = (e.clientX - pan.sx) * gv.vbW / r.width, dy = (e.clientY - pan.sy) * gv.vbH / r.height
+    if (!pan.moved && Math.hypot(e.clientX - pan.sx, e.clientY - pan.sy) < 4) return
+    pan.moved = true
+    S.relView.cx = pan.cx - dx
+    S.relView.cy = pan.cy - dy
+    redrawGraph(S.project)
+  })
+  const endPointer = (e: PointerEvent) => {
+    touches.delete(e.pointerId)
+    if (touches.size < 2) pinch = null
+    if (pan) {
+      const tap = !pan.moved
+      pan = null
+      if (tap && S.relSel) { S.relSel = null; render() }
+    }
+  }
+  root.addEventListener('pointerup', endPointer)
+  root.addEventListener('pointercancel', endPointer)
+
   // graph dragging
   let drag: { id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; svg: SVGSVGElement; g: SVGGElement } | null = null
   root.addEventListener('pointerdown', e => {
@@ -824,13 +989,14 @@ export function setup(ctx: SpindleFrontendContext) {
   })
   root.addEventListener('pointermove', e => {
     if (!drag || !S.project) return
+    if (pinch) return
     const r = drag.svg.getBoundingClientRect()
-    const scale = Math.max(GW / r.width, GH / r.height)
+    const scale = graphView().vbW / r.width
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return
     const dx = (e.clientX - drag.sx) * scale, dy = (e.clientY - drag.sy) * scale
-    if (!drag.moved && Math.hypot(dx, dy) < 5) return
     drag.moved = true
-    const x = Math.round(Math.min(GW - 30, Math.max(30, drag.ox + dx)))
-    const y = Math.round(Math.min(GH - 40, Math.max(30, drag.oy + dy)))
+    const x = Math.round(Math.min(GW + 600, Math.max(-600, drag.ox + dx)))
+    const y = Math.round(Math.min(GH + 500, Math.max(-500, drag.oy + dy)))
     const p = S.project
     p.rel.pos = { ...autoLayout(p), [drag.id]: { x, y } }
     const wrap = drag.svg.parentElement
@@ -871,7 +1037,8 @@ export function setup(ctx: SpindleFrontendContext) {
     const cid = card.id
     const blocks = COMPILED_LABELS.filter(([k]) => k !== 'name').map(([k, label]) => ({ k, label, text: compiledValue(c, k) })).filter(b => b.text.trim())
     const total = blocks.reduce((n, b) => n + estTokens(b.text), 0)
-    const loreTok = p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0)
+    const loreAll = allEntries(p)
+    const loreTok = loreAll.reduce((n, e) => n + estTokens(e.content), 0)
     const relLore = p.rel.output === 'lore' && p.rel.links.length ? relText(p) : ''
     let html = `<div class="ls-toolbar">
         <button class="ls-btn small" data-act="copy-all">${I.copy}<span class="ls-lbl">Copy</span></button>
@@ -889,7 +1056,7 @@ export function setup(ctx: SpindleFrontendContext) {
       </div>`
     if (p.proposals.length) html += `<div class="ls-callout warn">${I.paw}<div>${p.proposals.length} suggestion${p.proposals.length === 1 ? ' is' : 's are'} not kept yet. This page shows the text as it is now.</div></div>`
     const openC = p.comments.filter(x => !x.resolved && x.target.startsWith('out:'))
-    if (blocks.length) html += `<div class="ls-outline">${blocks.map(b => `<button class="ls-pill" data-act="jump" data-id="out-${b.k}">${esc(b.label)}</button>`).join('')}${p.lore.entries.length || relLore ? `<button class="ls-pill" data-act="jump" data-id="out-lore">Lorebook</button>` : ''}</div>`
+    if (blocks.length) html += `<div class="ls-outline">${blocks.map(b => `<button class="ls-pill" data-act="jump" data-id="out-${b.k}">${esc(b.label)}</button>`).join('')}${loreAll.length || relLore ? `<button class="ls-pill" data-act="jump" data-id="out-lore">${p.lorebooks.length > 1 ? 'Lorebooks' : 'Lorebook'}</button>` : ''}</div>`
     else html += `<p class="ls-empty">Nothing written yet. The finished card appears here as you fill in the Sheet.</p>`
     for (const b of blocks) {
       const target = `out:${cid}:${b.k}`
@@ -901,14 +1068,22 @@ export function setup(ctx: SpindleFrontendContext) {
         ${commentsFor(p, target)}
       </div>`
     }
-    if (p.lore.entries.length || relLore) {
-      html += `<div class="ls-oblock" id="out-lore"><h2>Lorebook${p.lore.name ? `: ${esc(p.lore.name)}` : ''} <span class="ls-tok">~${fmtTok(loreTok + estTokens(relLore))}</span><span class="ls-grow"></span><button class="ls-icon" data-act="comment" data-for="out:lore" title="Comment">${I.comment}</button></h2>
-        ${p.cards.length > 1 ? `<p class="ls-sub" style="margin:0 0 8px">Shared by all ${p.cards.length} cards.</p>` : ''}
-        ${relLore ? `<div class="ls-card"><h4>Relationships <span class="ls-status const">Always</span></h4><div style="white-space:pre-wrap;font-size:13px">${esc(relLore)}</div></div>` : ''}
-        ${p.lore.entries.map(e => `<div class="ls-card"><h4>${esc(e.title || 'Untitled entry')} <span class="ls-status${e.constant ? ' const' : ''}">${e.disabled ? 'Off' : e.constant ? 'Always' : 'Keywords'}</span></h4>
+    if (loreAll.length || relLore) {
+      const entryCard = (e: LoreEntry) => `<div class="ls-card"><h4>${esc(e.title || 'Untitled entry')} <span class="ls-status${e.constant ? ' const' : ''}">${e.disabled ? 'Off' : e.constant ? 'Always' : 'Keywords'}</span></h4>
           ${splitKeys(e.keys).length ? `<div class="ls-ekeys" style="padding:0 0 6px;margin:0">${splitKeys(e.keys).map(k => `<span class="ls-key">${esc(k)}</span>`).join('')}</div>` : ''}
-          <div style="white-space:pre-wrap;font-size:13px">${esc(e.content) || '<span class="ls-empty">Empty</span>'}</div></div>`).join('')}
-        ${commentsFor(p, 'out:lore')}</div>`
+          <div style="white-space:pre-wrap;font-size:13px">${esc(e.content) || '<span class="ls-empty">Empty</span>'}</div></div>`
+      html += `<div id="out-lore">`
+      p.lorebooks.forEach((lb, i) => {
+        const rel = i === 0 ? relLore : ''
+        if (!lb.entries.length && !rel) return
+        const tok = lb.entries.reduce((n, e) => n + estTokens(e.content), 0) + estTokens(rel)
+        html += `<div class="ls-oblock"><h2>Lorebook: ${esc(bookDisplayName(p, lb))} <span class="ls-tok">~${fmtTok(tok)}</span><span class="ls-grow"></span>${i === 0 ? `<button class="ls-icon" data-act="comment" data-for="out:lore" title="Comment">${I.comment}</button>` : ''}</h2>
+          <p class="ls-sub" style="margin:0 0 8px">${lb.linkToCharacter ? (p.cards.length > 1 ? `Attached to all ${p.cards.length} cards.` : 'Attached to the character.') : 'Not attached to the characters.'}</p>
+          ${rel ? `<div class="ls-card"><h4>Relationships <span class="ls-status const">Always</span></h4><div style="white-space:pre-wrap;font-size:13px">${esc(rel)}</div></div>` : ''}
+          ${lb.entries.map(entryCard).join('')}
+          ${i === 0 ? commentsFor(p, 'out:lore') : ''}</div>`
+      })
+      html += `</div>`
     }
     if (openC.length === 0 && blocks.length) html += `<p class="ls-sub">Tip: select text in any block and press the comment button to quote it. Doodle reads open comments and can reply or fix them.</p>`
     html += `</div>`
@@ -1033,7 +1208,8 @@ export function setup(ctx: SpindleFrontendContext) {
           <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
           ${sendBtn()}
         </div>
-        <div class="ls-chint">${contextRing()}<span class="ls-grow">${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ''}` : ''}</span><span>${esc(sendHint())}</span></div>
+        ${planning() ? `<div class="ls-planbar">${I.edit}<span class="ls-grow"><b>Planning</b>: Doodle talks it through and writes a plan. Nothing in the project changes.</span></div>` : ''}
+        <div class="ls-chint">${contextRing()}<button class="ls-plantog${planning() ? ' on' : ''}" data-act="plan-toggle" title="${planning() ? 'Switch back to building' : 'Plan first: Doodle can read but not change anything'}">${planning() ? 'Planning on' : 'Plan'}</button><span class="ls-grow">${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ''}` : ''}</span><span>${esc(sendHint())}</span></div>
       </div></div>
     </div>`
   }
@@ -1084,7 +1260,7 @@ export function setup(ctx: SpindleFrontendContext) {
         <div class="ls-msg-editbar"><button class="ls-btn small ghost" data-act="msg-edit-cancel">Cancel</button><button class="ls-btn small primary" data-act="msg-edit-save">Save and resend</button></div>
       </div>`
     }
-    return `<div class="ls-msg user">
+    return `<div class="ls-msg user" data-mid="${m.id}">
       ${m.text ? `<div class="ls-bubble">${esc(m.text)}</div>` : ''}${attChips(m)}
       <div class="ls-msg-foot"><span class="ls-msg-meta">${clockTime(m.ts)}</span>${msgActions(m)}</div>
     </div>`
@@ -1126,15 +1302,16 @@ export function setup(ctx: SpindleFrontendContext) {
       </div></div>`
     }
     const usage = m.usage && (m.usage.prompt || m.usage.completion) ? ` · ${fmtTok(m.usage.prompt)} in / ${fmtTok(m.usage.completion)} out` : ''
-    const reasonOpen = S.openReasoning.has(m.id) || (live && !m.text)
-    return `<div class="ls-msg doodle">
+    const reasonOpen = S.openReasoning.has(m.id) || (live && !m.text && !S.closedReasoning.has(m.id))
+    return `<div class="ls-msg doodle" data-mid="${m.id}">
       <div class="ls-msg-meta"><b>Doodle</b> · ${clockTime(m.ts)}${usage}</div>
-      ${m.reasoning ? `<div class="ls-reasoning"><button class="ls-reasoning-toggle" data-act="reason-toggle" data-id="${m.id}"><span class="ls-caret${reasonOpen ? ' open' : ''}">${I.down}</span>Thinking</button>${reasonOpen ? `<div class="ls-reasoning-body">${esc(m.reasoning)}</div>` : ''}</div>` : ''}
+      ${m.reasoning ? `<div class="ls-reasoning"><button class="ls-reasoning-toggle" data-act="reason-toggle" data-id="${m.id}"><span class="ls-caret${reasonOpen ? ' open' : ''}">${I.down}</span>Thinking</button>${reasonOpen ? `<div class="ls-reasoning-body" data-rb="${m.id}">${esc(m.reasoning)}</div>` : ''}</div>` : ''}
       ${m.text ? `<div class="ls-dtext">${md(m.text)}</div>` : ''}
       ${toolCard(m)}
       ${askHtml}
       ${live && !(ask && !ask.answers) ? `<div class="ls-thinking"><span class="ls-thinking-word">${m.text || m.tools.length ? 'Doodle is working' : 'Doodle is thinking'}</span><span class="ls-thinking-dots"><span>.</span><span>.</span><span>.</span></span></div>` : ''}
       ${m.error ? `<div class="ls-err">${esc(m.error)}</div>` : ''}
+      ${!live && last && m.planned && S.session?.mode === 'plan' && m.text ? `<div class="ls-buildit"><button class="ls-btn small primary" data-act="build-plan">${I.check} Build it</button><span class="ls-sub">Switches off planning and has Doodle carry out this plan.</span></div>` : ''}
       ${!live ? `<div class="ls-msg-foot">${msgActions(m)}</div>` : ''}
     </div>`
   }
@@ -1197,7 +1374,8 @@ export function setup(ctx: SpindleFrontendContext) {
   }
 
   function booksOverlay(o: Extract<Overlay, { kind: 'books' }>) {
-    return `<p class="ls-sub" style="margin-top:0">Loading replaces this project's lore entries with the lorebook's. Apply then updates that lorebook. You can undo it from History.</p>
+    const cur = S.project ? bookDisplayName(S.project, ab(S.project)) : 'this lorebook'
+    return `<p class="ls-sub" style="margin-top:0">${o.asNew ? 'The lorebook is added to this project as a new book.' : `Loading replaces the entries in <b>${esc(cur)}</b> with the library lorebook's.`} Apply then updates that lorebook in your library. You can undo it from History.</p>
       ${o.results === null ? '<p class="ls-empty">Loading…</p>' : !o.results.length ? '<p class="ls-empty">No lorebooks in your library.</p>' :
       `<div class="ls-list">${o.results.map(b => `<button class="ls-litem" data-act="pick-book" data-id="${b.id}">${I.book}<span class="ls-lmain"><span class="ls-lname">${esc(b.name)}</span><span class="ls-sub">${timeAgo(b.updated_at)}</span></span></button>`).join('')}</div>`}`
   }
@@ -1246,16 +1424,17 @@ export function setup(ctx: SpindleFrontendContext) {
       }
       html += `</div>`
     }
-    if (pv.lore.entries.length || pv.lore.remoteOnly.length) {
+    for (const bk of pv.books ?? []) {
       const counts = { create: 0, update: 0, same: 0 } as Record<string, number>
-      for (const e of pv.lore.entries) counts[e.action]++
+      for (const e of bk.entries) counts[e.action]++
       const n = pv.cards.length
-      html += `<div class="ls-set"><h3>Lorebook</h3>
-        <label class="ls-check"><input type="checkbox" data-change="apply-lore" ${o.lore ? 'checked' : ''}> ${pv.lore.book ? `Update <b>${esc(pv.lore.book.name)}</b>` : `Create <b>${esc(pv.lore.bookName)}</b>`}${pv.lore.link ? ` and attach it to ${n > 1 ? 'each applied character' : 'the character'}` : ''}</label>
+      const on = o.books.has(bk.bookId)
+      html += `<div class="ls-set${on ? '' : ' off'}"><h3>Lorebook: ${esc(bk.bookName)}</h3>
+        <label class="ls-check"><input type="checkbox" data-change="apply-book" data-book="${bk.bookId}" ${on ? 'checked' : ''}> ${bk.book ? `Update <b>${esc(bk.book.name)}</b>` : `Create <b>${esc(bk.bookName)}</b>`}${bk.link ? ` and attach it to ${n > 1 ? 'each applied character' : 'the character'}` : ''}</label>
         <p class="ls-sub">${counts.create} new · ${counts.update} changed · ${counts.same} unchanged</p>
-        <div class="ls-list">${pv.lore.entries.filter((e: any) => e.action !== 'same').map((e: any) => `<div class="ls-row"><span class="ls-tag ${e.action === 'create' ? 'new' : 'chg'}">${e.action === 'create' ? 'new' : 'changed'}</span>${esc(e.title)}</div>`).join('')}</div>
-        ${pv.lore.remoteOnly.length ? `<p class="ls-sub" style="margin-top:10px">These entries are in the library lorebook but not in this project. Tick any you want deleted:</p>
-          ${pv.lore.remoteOnly.map((e: any) => `<label class="ls-check"><input type="checkbox" data-change="apply-delremote" data-id="${e.id}" ${o.deleteRemote.has(e.id) ? 'checked' : ''}> ${esc(e.title)}</label>`).join('')}` : ''}
+        <div class="ls-list">${bk.entries.filter((e: any) => e.action !== 'same').map((e: any) => `<div class="ls-row"><span class="ls-tag ${e.action === 'create' ? 'new' : 'chg'}">${e.action === 'create' ? 'new' : 'changed'}</span>${esc(e.title)}</div>`).join('')}</div>
+        ${bk.remoteOnly.length ? `<p class="ls-sub" style="margin-top:10px">These entries are in the library lorebook but not in this project. Tick any you want deleted:</p>
+          ${bk.remoteOnly.map((e: any) => `<label class="ls-check"><input type="checkbox" data-change="apply-delremote" data-id="${e.id}" ${o.deleteRemote.has(e.id) ? 'checked' : ''}> ${esc(e.title)}</label>`).join('')}` : ''}
       </div>`
     }
     return html
@@ -1359,7 +1538,7 @@ export function setup(ctx: SpindleFrontendContext) {
     return `${p.cards.length > 1 ? `<p class="ls-sub" style="margin-top:0">Card files are for <b>${esc(cardDisplayName(c))}</b>. Switch cards on the Sheet to export another one. The text file has every card.</p>` : ''}<div class="ls-list">
       <button class="ls-litem" data-act="export" data-kind="card_json">${I.download}<span class="ls-lmain"><span class="ls-lname">Character card (.json)</span><span class="ls-sub">Card V2 with the lorebook embedded. Imports into Lumiverse, SillyTavern and most frontends.</span></span></button>
       <button class="ls-litem" data-act="export" data-kind="card_png" ${c.avatar ? '' : 'disabled'}>${I.image}<span class="ls-lmain"><span class="ls-lname">Character card (.png)</span><span class="ls-sub">${c.avatar ? 'Your avatar with the card data inside.' : 'Needs a PNG avatar. Add one on the Sheet.'}</span></span></button>
-      <button class="ls-litem" data-act="export" data-kind="lore_json" ${p.lore.entries.length ? '' : 'disabled'}>${I.book}<span class="ls-lmain"><span class="ls-lname">Lorebook (.json)</span><span class="ls-sub">World Info format, on its own.</span></span></button>
+      ${p.lorebooks.map(b => `<button class="ls-litem" data-act="export" data-kind="lore_json" data-book="${b.id}" ${b.entries.length || (b === p.lorebooks[0] && p.rel.output === 'lore' && p.rel.links.length) ? '' : 'disabled'}>${I.book}<span class="ls-lmain"><span class="ls-lname">${p.lorebooks.length > 1 ? `${esc(bookDisplayName(p, b))} (.json)` : 'Lorebook (.json)'}</span><span class="ls-sub">World Info format, on its own.</span></span></button>`).join('')}
       <button class="ls-litem" data-act="export" data-kind="md">${I.sheet}<span class="ls-lmain"><span class="ls-lname">Readable text (.md)</span><span class="ls-sub">Everything as one document, for sharing or backup.</span></span></button>
     </div>`
   }
@@ -1423,6 +1602,8 @@ export function setup(ctx: SpindleFrontendContext) {
     const est = estTokens(sess.summary || '') + live.reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === 'text' ? estTokens(a.text ?? '') : 1200), 0), 0)
     return Math.max(0, Math.min(1, Math.max(last?.usage?.prompt ?? 0, est) / ctxSize))
   }
+  const planning = () => S.session ? S.session.mode === 'plan' : S.planNext
+
   function contextRing() {
     const sess = S.session
     const used = contextUse()
@@ -1461,9 +1642,10 @@ export function setup(ctx: SpindleFrontendContext) {
     const text = S.composer.text.trim()
     if (!text && !S.composer.files.length) return
     flushEdits()
-    send({ type: 'doodle_send', projectId: p.id, sessionId: S.session?.id ?? null, text, attachments: S.composer.files.map(f => ({ name: f.name, mime: f.mime, data: f.data })) })
+    send({ type: 'doodle_send', projectId: p.id, sessionId: S.session?.id ?? null, mode: !S.session && S.planNext ? 'plan' : null, text, attachments: S.composer.files.map(f => ({ name: f.name, mime: f.mime, data: f.data })) })
     S.composer = { text: '', files: [] }
     S.running = true
+    stick = true
     render()
   }
 
@@ -1590,7 +1772,12 @@ export function setup(ctx: SpindleFrontendContext) {
         S.menu = S.menu === t.dataset.menu ? null : t.dataset.menu ?? null
         render()
         return
-      case 'tab': setTab(t.dataset.tab as Tab); return
+      case 'tab': {
+        const was = S.tab
+        if (t.dataset.tab === 'rel' && was !== 'rel' && S.project) { S.tab = 'rel'; render(); fitGraph(S.project) }
+        setTab(t.dataset.tab as Tab)
+        return
+      }
       case 'toggle-expand': setExpanded(!S.expanded); return
       case 'dismiss-error': S.error = ''; render(); return
       case 'close-overlay': S.overlay = null; render(); return
@@ -1808,20 +1995,31 @@ export function setup(ctx: SpindleFrontendContext) {
         const pos = autoLayout(p, true)
         p.rel.pos = pos
         op({ kind: 'rel_positions', pos })
+        fitGraph(p)
         render()
         return
       }
+      case 'g-zoom': zoomGraph(p, Number(t.dataset.d) || 1); return
+      case 'g-fit': fitGraph(p); redrawGraph(p); return
+      case 'g-tall': S.relView.tall = !S.relView.tall; fitGraph(p); render(); if (S.relView.tall) root.querySelector('.ls-graphwrap')?.scrollIntoView({ block: 'start' }); return
       case 'rel-ask': toDoodle('Look at the relationship map and ask me about the connections that are missing or vague.'); return
-      case 'unlink-lorebook': S.armed = null; op({ kind: 'unlink_lorebook' }); return
+      case 'unlink-lorebook': S.armed = null; op({ kind: 'unlink_lorebook', bookId: t.dataset.book ?? ab(p).id }); return
       case 'open-books': {
-        const o: Overlay = { kind: 'books', results: null }
+        S.menu = null
+        const o: Overlay = { kind: 'books', results: null, asNew: !!t.dataset.new }
         S.overlay = o
         render()
         const res = await request('list_world_books')
         if (S.overlay === o) { o.results = res.data; render() }
         return
       }
-      case 'pick-book': op({ kind: 'load_world_book', worldBookId: id }); S.overlay = null; render(); return
+      case 'pick-book': {
+        const o = S.overlay
+        op({ kind: 'load_world_book', worldBookId: id, bookId: ab(p).id, asNewBook: o?.kind === 'books' && o.asNew })
+        S.overlay = null
+        render()
+        return
+      }
       case 'desc-mode': op({ kind: 'description_mode', mode: t.dataset.mode, cardId: t.dataset.card ?? ac(p).id }); return
       case 'split-raw': op({ kind: 'split_raw', cardId: t.dataset.card ?? ac(p).id }); return
       case 'sec-add': op({ kind: 'add_section', title: 'New section', cardId: t.dataset.card ?? ac(p).id }); return
@@ -1839,9 +2037,21 @@ export function setup(ctx: SpindleFrontendContext) {
         else S.openEntries.add(id)
         render()
         return
-      case 'entry-add': S.menu = null; pendingOpenEntry = true; op({ kind: 'add_entry', template: t.dataset.template, title: '' }); return
-      case 'entry-up': op({ kind: 'move_entry', id, to: p.lore.entries.findIndex(x => x.id === id) - 1 }); return
-      case 'entry-down': op({ kind: 'move_entry', id, to: p.lore.entries.findIndex(x => x.id === id) + 1 }); return
+      case 'entry-add': S.menu = null; pendingOpenEntry = true; op({ kind: 'add_entry', template: t.dataset.template, title: '', bookId: ab(p).id }); return
+      case 'entry-up': case 'entry-down': {
+        const hit = findEntry(p, id)
+        if (hit) op({ kind: 'move_entry', id, to: hit[0].entries.indexOf(hit[1]) + (act === 'entry-up' ? -1 : 1) })
+        return
+      }
+      case 'book-pick': S.activeBookId = id; S.menu = null; render(); return
+      case 'book-add': S.menu = null; op({ kind: 'add_book', name: '' }); return
+      case 'book-remove': {
+        S.armed = null
+        const i = p.lorebooks.findIndex(b => b.id === t.dataset.book)
+        S.activeBookId = (p.lorebooks[i + 1] ?? p.lorebooks[i - 1])?.id ?? null
+        op({ kind: 'remove_book', bookId: t.dataset.book })
+        return
+      }
       case 'entry-remove': S.armed = null; op({ kind: 'remove_entry', id }); return
       case 'proposal-keep': send({ type: 'proposal_keep', projectId: p.id, id }); return
       case 'proposal-keep-all': send({ type: 'proposal_keep_all', projectId: p.id, scope: t.dataset.scope ?? 'all' }); return
@@ -1896,10 +2106,10 @@ export function setup(ctx: SpindleFrontendContext) {
       }
       case 'copy-field': await copy(compiledValue(compileProjectCard(p, cardById(p, t.dataset.card) ?? ac(p), S.formats), t.dataset.key as any)); return
       case 'open-export': S.overlay = { kind: 'export' }; render(); return
-      case 'export': send({ type: 'export', projectId: p.id, cardId: t.dataset.card ?? ac(p).id, kind: t.dataset.kind }); return
+      case 'export': send({ type: 'export', projectId: p.id, cardId: t.dataset.card ?? ac(p).id, bookId: t.dataset.book ?? null, kind: t.dataset.kind }); return
       case 'open-apply':
         flushEdits()
-        S.overlay = { kind: 'apply', preview: null, busy: false, cards: new Map(), lore: true, deleteRemote: new Set(), note: '' }
+        S.overlay = { kind: 'apply', preview: null, busy: false, cards: new Map(), books: new Set(), deleteRemote: new Set(), note: '' }
         render()
         setTimeout(() => send({ type: 'apply_preview', projectId: p.id }), 80)
         return
@@ -1909,7 +2119,7 @@ export function setup(ctx: SpindleFrontendContext) {
         o.busy = true
         render()
         const cards = [...o.cards].filter(([, c]) => c.on).map(([cardId, c]) => ({ cardId, fields: [...c.fields], avatar: c.avatar }))
-        send({ type: 'apply_commit', projectId: p.id, cards, lore: o.lore, deleteRemote: [...o.deleteRemote] })
+        send({ type: 'apply_commit', projectId: p.id, cards, books: [...o.books], deleteRemote: [...o.deleteRemote] })
         return
       }
       case 'hfilter': S.hFilter = t.dataset.f as any; render(); return
@@ -2021,7 +2231,13 @@ export function setup(ctx: SpindleFrontendContext) {
         return
       }
       case 'tool-toggle': if (S.openTools.has(id)) S.openTools.delete(id); else S.openTools.add(id); renderThreadOnly(); return
-      case 'reason-toggle': if (S.openReasoning.has(id)) S.openReasoning.delete(id); else S.openReasoning.add(id); renderThreadOnly(); return
+      case 'reason-toggle': {
+        const body = root.querySelector(`[data-rb="${CSS.escape(id)}"]`)
+        if (body) { S.openReasoning.delete(id); S.closedReasoning.add(id) }
+        else { S.openReasoning.add(id); S.closedReasoning.delete(id) }
+        renderThreadOnly()
+        return
+      }
       case 'copy-msg': { const m = S.session?.messages.find(x => x.id === id); if (m) await copy(m.text); return }
       case 'msg-delete': if (S.session) send({ type: 'message_delete', sessionId: S.session.id, messageId: id }); return
       case 'msg-edit': {
@@ -2034,6 +2250,23 @@ export function setup(ctx: SpindleFrontendContext) {
         return
       }
       case 'msg-edit-cancel': S.editingMsg = null; render(); return
+      case 'plan-toggle': {
+        if (S.running) { toast('Wait for Doodle to finish first.', true); return }
+        if (!S.session) { S.planNext = !S.planNext; render(); return }
+        const next = S.session.mode === 'plan' ? 'build' : 'plan'
+        S.session.mode = next
+        send({ type: 'session_mode', id: S.session.id, mode: next })
+        render()
+        return
+      }
+      case 'build-plan': {
+        if (!S.session || S.running) return
+        S.session.mode = 'build'
+        send({ type: 'session_mode', id: S.session.id, mode: 'build' })
+        S.composer.text = 'Go ahead and build the plan.'
+        doSend()
+        return
+      }
       case 'msg-edit-save': saveMsgEdit(); return
       case 'ring-compact':
         if (!S.session || S.running || S.compacting) return
@@ -2062,6 +2295,10 @@ export function setup(ctx: SpindleFrontendContext) {
     if (rl) { const el = root.querySelector(`[data-lbl="${CSS.escape(rl[1])}"]`); if (el) el.textContent = value.length > 22 ? value.slice(0, 21) + '…' : value || 'related' }
     const nn = /^node:([^:]+):name$/.exec(target)
     if (nn) { const el = root.querySelector(`[data-nm="${CSS.escape(nn[1])}"]`); if (el) el.textContent = value.length > 16 ? value.slice(0, 15) + '…' : value }
+    if (/^lorebook:[^:]+:name$/.test(target)) {
+      const pill = root.querySelector(`.ls-cpill.on .ls-cpill-name`)
+      if (pill && S.project) { const b = ab(S.project); pill.textContent = bookDisplayName(S.project, b) }
+    }
     if (/^card:[^:]+:name$/.test(target)) {
       const pill = root.querySelector(`.ls-cpill.on .ls-cpill-name`)
       if (pill) pill.textContent = value.trim() || 'Unnamed card'
@@ -2112,7 +2349,8 @@ export function setup(ctx: SpindleFrontendContext) {
         return
       }
       case 'show-resolved': S.showResolved = (el as HTMLInputElement).checked; render(); return
-      case 'lore-link': op({ kind: 'lore_opt', key: 'linkToCharacter', value: (el as HTMLInputElement).checked }); return
+      case 'lore-link': op({ kind: 'lore_opt', key: 'linkToCharacter', value: (el as HTMLInputElement).checked, bookId: el.dataset.book ?? null }); return
+      case 'entry-book': if (el.value) op({ kind: 'entry_to_book', id: el.dataset.id, bookId: el.value }); return
       case 'entry-opt': {
         const v = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : Number(el.value)
         op({ kind: 'entry_opt', id: el.dataset.id, key: el.dataset.key, value: v })
@@ -2128,7 +2366,7 @@ export function setup(ctx: SpindleFrontendContext) {
       case 'pin-only': if (o?.kind === 'pin') { o.onlyCard = (el as HTMLInputElement).checked; o.results = null; render(); loadChats() } return
       case 'apply-field': if (o?.kind === 'apply') { const c = o.cards.get(el.dataset.card!); const k = el.dataset.key!; if (c) (el as HTMLInputElement).checked ? c.fields.add(k) : c.fields.delete(k) } return
       case 'apply-card': if (o?.kind === 'apply') { const c = o.cards.get(el.dataset.card!); if (c) { c.on = (el as HTMLInputElement).checked; render() } } return
-      case 'apply-lore': if (o?.kind === 'apply') o.lore = (el as HTMLInputElement).checked; return
+      case 'apply-book': if (o?.kind === 'apply') { const k = el.dataset.book!; (el as HTMLInputElement).checked ? o.books.add(k) : o.books.delete(k); render() } return
       case 'apply-avatar': if (o?.kind === 'apply') { const c = o.cards.get(el.dataset.card!); if (c) c.avatar = (el as HTMLInputElement).checked } return
       case 'rel-output': op({ kind: 'rel_output', output: el.value }); return
       case 'rel-recip-draft': S.relDraft.reciprocal = (el as HTMLInputElement).checked; return
@@ -2227,8 +2465,8 @@ export function setup(ctx: SpindleFrontendContext) {
         const switched = S.project?.id !== incoming.id
         if (!switched) for (const [target, e] of pend) if (e.projectId === incoming.id) writeTarget(incoming, target, e.value)
         for (const id of [...S.editingProposal.keys()]) if (!incoming.proposals.some(x => x.id === id)) S.editingProposal.delete(id)
-        if (pendingOpenEntry && S.project && incoming.lore.entries.length > S.project.lore.entries.length) {
-          const added = incoming.lore.entries.find(e => !S.project!.lore.entries.some(x => x.id === e.id))
+        if (pendingOpenEntry && S.project && allEntries(incoming).length > allEntries(S.project).length) {
+          const added = allEntries(incoming).find(e => !findEntry(S.project!, e.id))
           if (added) S.openEntries.add(added.id)
           pendingOpenEntry = false
         }
@@ -2287,13 +2525,16 @@ export function setup(ctx: SpindleFrontendContext) {
         S.approvals = S.approvals.filter(a => a.id !== msg.id)
         render()
         return
+      case 'focus_book':
+        if (S.project?.id === msg.projectId) { S.activeBookId = msg.bookId; if (S.tab !== 'doodle') S.tab = 'lore'; render() }
+        return
       case 'focus_card':
         if (S.project && S.project.id === msg.projectId && cardById(S.project, msg.cardId)) { S.activeCardId = msg.cardId; S.outCardId = msg.cardId; if (S.tab !== 'doodle') S.tab = 'sheet'; render() }
         else pendingFocus = msg.cardId
         return
       case 'open_apply':
         if (S.project?.id !== msg.projectId) return
-        S.overlay = { kind: 'apply', preview: null, busy: false, cards: new Map(), lore: true, deleteRemote: new Set(), note: msg.note || '' }
+        S.overlay = { kind: 'apply', preview: null, busy: false, cards: new Map(), books: new Set(), deleteRemote: new Set(), note: msg.note || '' }
         render()
         send({ type: 'apply_preview', projectId: msg.projectId })
         return
@@ -2306,7 +2547,7 @@ export function setup(ctx: SpindleFrontendContext) {
           fields: new Set<string>(c.fields.filter((f: any) => f.changed && !f.clears).map((f: any) => f.key)),
           avatar: c.avatar,
         }]))
-        o.lore = msg.preview.lore.entries.length > 0
+        o.books = new Set((msg.preview.books ?? []).filter((b: any) => b.entries.length).map((b: any) => b.bookId))
         render()
         return
       }

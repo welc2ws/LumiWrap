@@ -2,8 +2,12 @@
 // whether it came from the user, Doodle, or an import.
 import { loadHistory, record, saveHistory, saveProject } from './store'
 import {
+  blankBook,
   blankCardDoc,
   blankEntry,
+  bookById,
+  bookDisplayName,
+  findEntry,
   cardById,
   cardDisplayName,
   findGreeting,
@@ -19,6 +23,7 @@ import {
   type Change,
   type Format,
   type Greeting,
+  type LoreBook,
   type LoreEntry,
   type Project,
   type Proposal,
@@ -182,32 +187,84 @@ export async function removeGreeting(c: OpCtx, p: Project, id: string) {
 
 // ---------- lore ----------
 
-export async function addEntry(c: OpCtx, p: Project, template: string, title: string, extra?: Partial<LoreEntry>) {
+export function needBook(p: Project, bookId: string | null | undefined): LoreBook {
+  const b = bookId ? bookById(p, bookId) : p.lorebooks[0]
+  if (!b) throw new OpError(bookId ? `No lorebook with id ${bookId}.` : 'This project has no lorebook.')
+  return b
+}
+
+/** History payload for an entry, so undo puts it back in the right book. */
+const entryRec = (book: LoreBook, e: LoreEntry) => JSON.stringify({ bookId: book.id, item: e })
+function entryFromRec(p: Project, raw: string): [LoreBook, LoreEntry] {
+  const v = JSON.parse(raw)
+  if (v && v.item && typeof v.bookId === 'string') return [bookById(p, v.bookId) ?? p.lorebooks[0], v.item]
+  return [p.lorebooks[0], v]
+}
+
+export async function addEntry(c: OpCtx, p: Project, template: string, title: string, extra?: Partial<LoreEntry>, bookId?: string | null) {
+  const book = needBook(p, bookId)
   const e: LoreEntry = { ...blankEntry(uid('lore'), template, title), ...(extra || {}) }
-  p.lore.entries.push(e)
+  book.entries.push(e)
   await touch(c, p)
-  await rec(c, p, { kind: 'add', target: `lore:${e.id}`, label: `Added lore entry "${e.title || 'Untitled'}"`, before: '', after: JSON.stringify(e), index: p.lore.entries.length - 1 })
+  await rec(c, p, { kind: 'add', target: `lore:${e.id}`, label: `Added lore entry "${e.title || 'Untitled'}"${p.lorebooks.length > 1 ? ` to ${bookDisplayName(p, book)}` : ''}`, before: '', after: entryRec(book, e), index: book.entries.length - 1 })
   return e
 }
 
 export async function removeEntry(c: OpCtx, p: Project, id: string) {
-  const index = p.lore.entries.findIndex(x => x.id === id)
-  if (index < 0) throw new OpError('No lore entry with that id.')
-  const [e] = p.lore.entries.splice(index, 1)
+  const hit = findEntry(p, id)
+  if (!hit) throw new OpError('No lore entry with that id.')
+  const [book, e] = hit
+  const index = book.entries.indexOf(e)
+  book.entries.splice(index, 1)
   p.proposals = p.proposals.filter(x => !x.target.startsWith(`lore:${id}:`))
   await touch(c, p)
-  await rec(c, p, { kind: 'remove', target: `lore:${id}`, label: `Removed lore entry "${e.title || 'Untitled'}"`, before: JSON.stringify(e), after: '', index })
+  await rec(c, p, { kind: 'remove', target: `lore:${id}`, label: `Removed lore entry "${e.title || 'Untitled'}"`, before: entryRec(book, e), after: '', index })
 }
 
 export async function moveEntry(c: OpCtx, p: Project, id: string, toIndex: number) {
-  const from = p.lore.entries.findIndex(x => x.id === id)
-  if (from < 0) throw new OpError('No lore entry with that id.')
-  const to = Math.max(0, Math.min(p.lore.entries.length - 1, toIndex))
+  const hit = findEntry(p, id)
+  if (!hit) throw new OpError('No lore entry with that id.')
+  const [book, e] = hit
+  const from = book.entries.indexOf(e)
+  const to = Math.max(0, Math.min(book.entries.length - 1, toIndex))
   if (from === to) return
-  const [e] = p.lore.entries.splice(from, 1)
-  p.lore.entries.splice(to, 0, e)
+  book.entries.splice(from, 1)
+  book.entries.splice(to, 0, e)
   await touch(c, p)
   await rec(c, p, { kind: 'move', target: `lore:${id}`, label: `Moved lore entry "${e.title || 'Untitled'}"`, before: String(from), after: String(to) })
+}
+
+/** Moves an entry into another lorebook (as a remove + add pair in history, undone together via the move record). */
+export async function moveEntryToBook(c: OpCtx, p: Project, id: string, bookId: string) {
+  const hit = findEntry(p, id)
+  if (!hit) throw new OpError('No lore entry with that id.')
+  const [from, e] = hit
+  const to = needBook(p, bookId)
+  if (from === to) return
+  from.entries.splice(from.entries.indexOf(e), 1)
+  to.entries.push(e)
+  e.remoteId = null
+  await touch(c, p, true)
+  await rec(c, p, { kind: 'text', target: `lorehome:${id}`, label: `Moved "${e.title || 'Untitled'}" to ${bookDisplayName(p, to)}`, before: from.id, after: to.id })
+}
+
+export async function addBook(c: OpCtx, p: Project, name: string) {
+  const book = blankBook(uid('book'), name.trim())
+  p.lorebooks.push(book)
+  await touch(c, p, true)
+  await rec(c, p, { kind: 'add', target: `book:${book.id}`, label: `Added the lorebook "${bookDisplayName(p, book)}"`, before: '', after: JSON.stringify(book), index: p.lorebooks.length - 1 })
+  return book
+}
+
+export async function removeBook(c: OpCtx, p: Project, bookId: string) {
+  if (p.lorebooks.length <= 1) throw new OpError('A project keeps at least one lorebook. Clear its entries instead.')
+  const book = needBook(p, bookId)
+  const index = p.lorebooks.indexOf(book)
+  p.lorebooks.splice(index, 1)
+  const ids = new Set(book.entries.map(e => e.id))
+  p.proposals = p.proposals.filter(x => !(x.target.startsWith('lore:') && ids.has(x.target.split(':')[1])))
+  await touch(c, p, true)
+  await rec(c, p, { kind: 'remove', target: `book:${book.id}`, label: `Removed the lorebook "${bookDisplayName(p, book)}" (${book.entries.length} entr${book.entries.length === 1 ? 'y' : 'ies'})`, before: JSON.stringify(book), after: '', index })
 }
 
 const ENTRY_OPTS: Record<string, 'bool' | 'num'> = {
@@ -216,7 +273,7 @@ const ENTRY_OPTS: Record<string, 'bool' | 'num'> = {
 }
 
 export async function setEntryOpt(c: OpCtx, p: Project, id: string, key: string, value: unknown) {
-  const e = p.lore.entries.find(x => x.id === id)
+  const e = findEntry(p, id)?.[1]
   if (!e) throw new OpError('No lore entry with that id.')
   const kind = ENTRY_OPTS[key]
   if (!kind) throw new OpError(`Unknown entry setting ${key}.`)
@@ -229,13 +286,14 @@ export async function setEntryOpt(c: OpCtx, p: Project, id: string, key: string,
   await rec(c, p, { kind: 'text', target: `lorefield:${id}:${key}`, label: `${e.title || 'Untitled entry'}: ${key}`, before: JSON.stringify(before), after: JSON.stringify(v) })
 }
 
-export async function setLoreOpt(c: OpCtx, p: Project, key: 'linkToCharacter' | 'worldBookId', value: unknown) {
-  const before = (p.lore as any)[key]
+export async function setLoreOpt(c: OpCtx, p: Project, key: 'linkToCharacter' | 'worldBookId', value: unknown, bookId?: string | null) {
+  const book = needBook(p, bookId)
+  const before = (book as any)[key]
   const v = key === 'linkToCharacter' ? !!value : (typeof value === 'string' && value ? value : null)
   if (before === v) return
-  ;(p.lore as any)[key] = v
+  ;(book as any)[key] = v
   await touch(c, p)
-  await rec(c, p, { kind: 'text', target: `lorebook:${key}`, label: key === 'linkToCharacter' ? 'Attach lorebook to the characters' : 'Target lorebook', before: JSON.stringify(before), after: JSON.stringify(v) })
+  await rec(c, p, { kind: 'text', target: `bookopt:${book.id}:${key}`, label: key === 'linkToCharacter' ? `Attach ${bookDisplayName(p, book)} to the characters` : 'Target lorebook', before: JSON.stringify(before), after: JSON.stringify(v) })
 }
 
 // ---------- relationships ----------
@@ -370,7 +428,7 @@ export async function setAvatar(c: OpCtx, p: Project, cardId: string | null, dat
 
 const WHOLE = {
   card: (card: CardDoc) => JSON.stringify(card),
-  lore: (p: Project) => JSON.stringify({ lore: p.lore }),
+  lore: (p: Project) => JSON.stringify({ lorebooks: p.lorebooks }),
 }
 
 /** Replaces one card wholesale (loading a library card) as one undoable change. */
@@ -466,10 +524,17 @@ export async function revertChange(c: OpCtx, p: Project, changeId: string): Prom
       hit[0].card.greetings.splice(i, 1)
       undo = { ...base, kind: 'remove', label: undid, before: JSON.stringify({ cardId: hit[0].id, item: hit[1] }), after: '', index: i }
     } else if (kind === 'lore') {
-      const i = p.lore.entries.findIndex(x => x.id === id)
-      if (i < 0) throw new OpError('That entry is already gone.')
-      const [e] = p.lore.entries.splice(i, 1)
-      undo = { ...base, kind: 'remove', label: undid, before: JSON.stringify(e), after: '', index: i }
+      const hit = findEntry(p, id)
+      if (!hit) throw new OpError('That entry is already gone.')
+      const i = hit[0].entries.indexOf(hit[1])
+      hit[0].entries.splice(i, 1)
+      undo = { ...base, kind: 'remove', label: undid, before: entryRec(hit[0], hit[1]), after: '', index: i }
+    } else if (kind === 'book') {
+      if (p.lorebooks.length <= 1) throw new OpError('A project keeps at least one lorebook.')
+      const i = p.lorebooks.findIndex(x => x.id === id)
+      if (i < 0) throw new OpError('That lorebook is already gone.')
+      const [b] = p.lorebooks.splice(i, 1)
+      undo = { ...base, kind: 'remove', label: undid, before: JSON.stringify(b), after: '', index: i }
     } else if (kind === 'carddoc') {
       if (p.cards.length <= 1) throw new OpError('A project needs at least one card.')
       const i = p.cards.findIndex(x => x.id === id)
@@ -494,7 +559,8 @@ export async function revertChange(c: OpCtx, p: Project, changeId: string): Prom
   } else if (ch.kind === 'remove') {
     if (kind === 'section') { const { card, item } = unwrap(ch.before, p); insertAt(card.sections, ch.index, item) }
     else if (kind === 'greeting') { const { card, item } = unwrap(ch.before, p); insertAt(card.card.greetings, ch.index, item) }
-    else if (kind === 'lore') insertAt(p.lore.entries, ch.index, JSON.parse(ch.before))
+    else if (kind === 'lore') { const [book, e] = entryFromRec(p, ch.before); insertAt(book.entries, ch.index, e) }
+    else if (kind === 'book') insertAt(p.lorebooks, ch.index, JSON.parse(ch.before))
     else if (kind === 'carddoc') {
       const v = JSON.parse(ch.before)
       insertAt(p.cards, ch.index, v.card)
@@ -512,7 +578,7 @@ export async function revertChange(c: OpCtx, p: Project, changeId: string): Prom
     let arr: Array<{ id: string }>
     if (kind === 'section') arr = findSection(p, id)?.[0].sections ?? []
     else if (kind === 'carddoc') arr = p.cards
-    else arr = p.lore.entries
+    else arr = findEntry(p, id)?.[0].entries ?? []
     const from = arr.findIndex(x => x.id === id)
     if (from < 0) throw new OpError('That item is gone.')
     const [it] = arr.splice(from, 1)
@@ -526,15 +592,30 @@ export async function revertChange(c: OpCtx, p: Project, changeId: string): Prom
       Object.assign(card, JSON.parse(ch.before))
       undo = { ...base, kind: 'text', label: undid, before: now, after: ch.before }
     } else if (kind === 'lorefield') {
-      const e = p.lore.entries.find(x => x.id === id)
+      const e = findEntry(p, id)?.[1]
       if (!e) throw new OpError('That entry is gone.')
       const now = (e as any)[field]
       ;(e as any)[field] = JSON.parse(ch.before)
       undo = { ...base, kind: 'text', label: undid, before: JSON.stringify(now), after: ch.before }
-    } else if (kind === 'lorebook' && id !== 'name') {
-      const now = (p.lore as any)[id]
-      ;(p.lore as any)[id] = JSON.parse(ch.before)
+    } else if (kind === 'lorebook' && id !== 'name' && field === undefined) {
+      // older records: lorebook:<option> on the first book
+      const book = p.lorebooks[0]
+      const now = (book as any)[id]
+      ;(book as any)[id] = JSON.parse(ch.before)
       undo = { ...base, kind: 'text', label: undid, before: JSON.stringify(now), after: ch.before }
+    } else if (kind === 'bookopt') {
+      const book = needBook(p, id)
+      const now = (book as any)[field]
+      ;(book as any)[field] = JSON.parse(ch.before)
+      undo = { ...base, kind: 'text', label: undid, before: JSON.stringify(now), after: ch.before }
+    } else if (kind === 'lorehome') {
+      const hit = findEntry(p, id)
+      if (!hit) throw new OpError('That entry is gone.')
+      const back = needBook(p, ch.before)
+      hit[0].entries.splice(hit[0].entries.indexOf(hit[1]), 1)
+      back.entries.push(hit[1])
+      hit[1].remoteId = null
+      undo = { ...base, kind: 'text', label: undid, before: hit[0].id, after: back.id }
     } else if (kind === 'relfield') {
       const i = p.rel.links.findIndex(x => x.id === id)
       if (i < 0) throw new OpError('That relationship is gone.')
@@ -554,7 +635,9 @@ export async function revertChange(c: OpCtx, p: Project, changeId: string): Prom
   } else if (ch.kind === 'import') {
     if (ch.target === 'project:lore') {
       const now = WHOLE.lore(p)
-      Object.assign(p, JSON.parse(ch.before))
+      const prev = JSON.parse(ch.before)
+      if (Array.isArray(prev.lorebooks)) p.lorebooks = prev.lorebooks
+      else if (prev.lore) p.lorebooks = [{ ...prev.lore, id: p.lorebooks[0]?.id ?? uid('book') }, ...p.lorebooks.slice(1)]
       undo = { ...base, kind: 'import', label: undid, before: now, after: ch.before }
     } else if (kind === 'cardwhole' || ch.target === 'project:card') {
       const card = kind === 'cardwhole' ? needCard(p, id) : p.cards[0]

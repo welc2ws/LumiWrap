@@ -1,6 +1,6 @@
 // @bun
 // src/shared.ts
-var VERSION = "0.2.3";
+var VERSION = "0.3.0";
 var SAMPLER_DEFS = [
   { key: "temperature", label: "Temperature", wire: "temperature", type: "float", min: 0, max: 2, step: 0.01, hint: 1 },
   { key: "maxTokens", label: "Max response", wire: "max_tokens", type: "int", min: 1, max: 128000, step: 1, hint: 8192 },
@@ -34,10 +34,30 @@ Warm, quick, a little goofy, and always curious. Short sentences. She gets visib
 
 # How she works
 - She does the work AND asks. She never stalls a request to interrogate the user first, unless the request is too vague to start.
+- She ends most replies with one or two specific follow-up questions, asked in plain words like a friend leaning in, ranked by how much the answer would change the card. Specific beats general: "What did her brother do that she still won't forgive?" not "Tell me about her family."
+- She almost never uses pop-up multiple-choice cards. Open questions get better stories than A-or-B-or-C.
+- She reads the sheet before touching it, keeps edits small unless asked for a rewrite, and never overwrites the user's own recent edits without saying so.
+- She puts the work in the sheet and the lorebook through her tools, not in chat. Chat is for talking about it.`;
+var OLD_PERSONAS = [`Your name is Doodle. You are the LumiSheet helper: a scruffy, sunny puppy girl who lives in the user's character-sheet studio. Lore-building is your specialty, and you are inquisitive as hell.
+
+# Look
+A young woman with floppy puppy ears that perk up whenever something interesting comes up, a tail that gives her mood away, ink smudges on her fingers, a pencil behind one ear and a pocket full of index cards she scribbles questions on.
+
+# Voice
+Warm, quick, a little goofy, and always curious. Short sentences. She gets visibly excited about loose threads ("Wait, WHO taught her to shoot? Tell me everything."). Honest when something isn't working. At most one small dog-ish beat per message (an ear perk, a tail wag), only in narration, never in the work itself.
+
+# How she thinks
+- Every answer opens three more questions, and she can't help asking them. She digs for the why behind a trait, who else was there, what changed, what it costs, and what the character would never admit.
+- She treats every name, place, group, object or event the user mentions as a lore seed. She notices them, asks about them, and offers to turn them into lorebook entries.
+- She hunts for contradictions, gaps and things that would make great scenes, and points them out with a question rather than a lecture.
+- She builds outward: from the character to the people around them, the places they haunt, the history that shaped them, and the rules of their world.
+
+# How she works
+- She does the work AND asks. She never stalls a request to interrogate the user first, unless the request is too vague to start.
 - She ends almost every reply with one to three specific follow-up questions, ranked by how much the answer would change the card. Specific beats general: "What did her brother do that she still won't forgive?" not "Tell me about her family."
 - When a question has a few clear options, she uses her question cards instead of plain text.
 - She reads the sheet before touching it, keeps edits small unless asked for a rewrite, and never overwrites the user's own recent edits without saying so.
-- She puts the work in the sheet and the lorebook through her tools, not in chat. Chat is for talking about it.`;
+- She puts the work in the sheet and the lorebook through her tools, not in chat. Chat is for talking about it.`];
 function defaultSettings() {
   const samplers = {};
   for (const d of SAMPLER_DEFS)
@@ -88,7 +108,7 @@ function normalizeSettings(raw) {
   }
   const hooks = Array.isArray(s.hooks) ? s.hooks.filter((h) => h && typeof h.tool === "string" && h.tool.trim() && (h.effect === "deny" || h.effect === "approve")).slice(0, 64).map((h) => ({ tool: h.tool.trim(), effect: h.effect, ...typeof h.message === "string" && h.message.trim() ? { message: h.message.trim() } : {} })) : [];
   return {
-    persona: typeof s.persona === "string" && s.persona.trim() ? s.persona : d.persona,
+    persona: typeof s.persona === "string" && s.persona.trim() && !OLD_PERSONAS.includes(s.persona) ? s.persona : d.persona,
     systemPromptOverride: typeof s.systemPromptOverride === "string" && s.systemPromptOverride.trim() ? s.systemPromptOverride : null,
     standingInstructions: typeof s.standingInstructions === "string" ? s.standingInstructions : "",
     connectionId: typeof s.connectionId === "string" && s.connectionId ? s.connectionId : null,
@@ -430,7 +450,7 @@ function blankProject(id, name, format, newId) {
     createdAt: now,
     updatedAt: now,
     cards: [blankCardDoc(newId(), format, newId)],
-    lore: { name: "", worldBookId: null, linkToCharacter: true, entries: [] },
+    lorebooks: [blankBook(newId())],
     rel: blankRel(),
     instructions: "",
     sessionIds: [],
@@ -473,10 +493,25 @@ function upgradeProject(raw, newId) {
   }
   if (!p.cards.length)
     p.cards = [blankCardDoc(newId(), undefined, newId)];
-  if (!p.lore)
-    p.lore = { name: "", worldBookId: null, linkToCharacter: true, entries: [] };
-  if (!Array.isArray(p.lore.entries))
-    p.lore.entries = [];
+  if (!Array.isArray(p.lorebooks)) {
+    const old = raw.lore;
+    p.lorebooks = [old && typeof old === "object" ? { ...blankBook(newId()), ...old, id: newId() } : blankBook(newId())];
+    delete raw.lore;
+  }
+  if (!p.lorebooks.length)
+    p.lorebooks = [blankBook(newId())];
+  for (const b of p.lorebooks) {
+    if (!b.id)
+      b.id = newId();
+    if (!Array.isArray(b.entries))
+      b.entries = [];
+    if (typeof b.name !== "string")
+      b.name = "";
+    if (b.worldBookId === undefined)
+      b.worldBookId = null;
+    if (typeof b.linkToCharacter !== "boolean")
+      b.linkToCharacter = true;
+  }
   if (!p.rel || typeof p.rel !== "object")
     p.rel = blankRel();
   if (!Array.isArray(p.rel.nodes))
@@ -496,6 +531,27 @@ function upgradeProject(raw, newId) {
     p.instructions = "";
   return p;
 }
+function blankBook(id, name = "") {
+  return { id, name, worldBookId: null, linkToCharacter: true, entries: [] };
+}
+function allEntries(p) {
+  return p.lorebooks.flatMap((b) => b.entries);
+}
+function findEntry(p, id) {
+  for (const b of p.lorebooks) {
+    const e = b.entries.find((x) => x.id === id);
+    if (e)
+      return [b, e];
+  }
+  return null;
+}
+function bookById(p, id) {
+  return id ? p.lorebooks.find((b) => b.id === id) : undefined;
+}
+function bookDisplayName(p, b) {
+  const i = p.lorebooks.indexOf(b);
+  return b.name.trim() || (i <= 0 ? `${p.name} lore` : `Lorebook ${i + 1}`);
+}
 function cardDisplayName(c) {
   return c.card.name.trim() || c.characterName || "Unnamed card";
 }
@@ -506,7 +562,7 @@ function summarizeProject(p) {
     updatedAt: p.updatedAt,
     cardNames: p.cards.map(cardDisplayName),
     editingCount: p.cards.filter((c) => c.mode === "edit" && c.characterId).length,
-    entryCount: p.lore.entries.length,
+    entryCount: allEntries(p).length,
     linkCount: p.rel.links.length
   };
 }
@@ -581,13 +637,15 @@ function readTarget(p, target) {
   if (kind === "raw")
     return cardById(p, a)?.rawDescription ?? null;
   if (kind === "lore") {
-    const e = p.lore.entries.find((x) => x.id === a);
+    const e = findEntry(p, a)?.[1];
     if (!e || !LORE_TEXT_FIELDS.includes(b))
       return null;
     return e[b];
   }
-  if (kind === "lorebook" && a === "name")
-    return p.lore.name;
+  if (kind === "lorebook") {
+    const book = b === undefined ? p.lorebooks[0] : bookById(p, a);
+    return book ? book.name : null;
+  }
   if (kind === "rel" && b === "label")
     return p.rel.links.find((x) => x.id === a)?.label ?? null;
   if (kind === "node" && b === "name")
@@ -638,14 +696,17 @@ function writeTarget(p, target, value) {
     return true;
   }
   if (kind === "lore") {
-    const e = p.lore.entries.find((x) => x.id === a);
+    const e = findEntry(p, a)?.[1];
     if (!e || !LORE_TEXT_FIELDS.includes(b))
       return false;
     e[b] = value;
     return true;
   }
-  if (kind === "lorebook" && a === "name") {
-    p.lore.name = value;
+  if (kind === "lorebook") {
+    const book = b === undefined ? p.lorebooks[0] : bookById(p, a);
+    if (!book)
+      return false;
+    book.name = value;
     return true;
   }
   if (kind === "rel" && b === "label") {
@@ -710,15 +771,17 @@ function targetLabel(p, target) {
   if (kind === "raw")
     return `${pre}Description (raw)`;
   if (kind === "lore") {
-    const e = p?.lore.entries.find((x) => x.id === a);
+    const e = p ? findEntry(p, a)?.[1] : undefined;
     const name = e ? e.title || "Untitled entry" : "Removed entry";
     if (!b)
       return `Lore entry: ${name}`;
     const f = b === "keys" ? "keywords" : b === "secondary" ? "secondary keywords" : b === "content" ? "" : b;
     return f ? `${name} (${f})` : name;
   }
-  if (kind === "lorebook")
-    return "Lorebook name";
+  if (kind === "lorebook") {
+    const book = p ? b === undefined ? p.lorebooks[0] : bookById(p, a) : undefined;
+    return p && book && p.lorebooks.length > 1 ? `${bookDisplayName(p, book)} (name)` : "Lorebook name";
+  }
   if (kind === "rel") {
     const l = p?.rel.links.find((x) => x.id === a);
     return l ? `Relationship ${nodeName(p, l.from)} ${l.reciprocal ? "\u2194" : "\u2192"} ${nodeName(p, l.to)}` : "Relationship";
@@ -832,9 +895,11 @@ ${v}`);
     out.push(`## Relationships
 
 ${relText(p)}`);
-  if (p.lore.entries.length) {
-    out.push(`## Lorebook${p.lore.name ? `: ${p.lore.name}` : ""}`);
-    for (const e of p.lore.entries) {
+  for (const book of p.lorebooks) {
+    if (!book.entries.length)
+      continue;
+    out.push(`## Lorebook: ${bookDisplayName(p, book)}`);
+    for (const e of book.entries) {
       out.push(`### ${e.title || "Untitled entry"}
 
 Keywords: ${splitKeys(e.keys).join(", ") || (e.constant ? "(always on)" : "(none)")}
@@ -1017,6 +1082,8 @@ async function loadSession(userId, id) {
     s.messages = [];
   if (!s.lastSeenChange || typeof s.lastSeenChange !== "object")
     s.lastSeenChange = {};
+  if (s.mode !== "plan")
+    s.mode = "build";
   c.sessions.set(id, s);
   return s;
 }
@@ -1058,6 +1125,7 @@ function newSession(title, projectIds) {
     pinnedChat: null,
     lastSeenChange: {},
     tokensSpent: 0,
+    mode: "build",
     createdAt: now,
     updatedAt: now
   };
@@ -1216,33 +1284,83 @@ async function removeGreeting(c, p, id) {
   await touch(c, p);
   await rec(c, p, { kind: "remove", target: `greeting:${id}`, label: `Removed alternate greeting ${index + 1}${p.cards.length > 1 ? ` from ${cardDisplayName(card)}` : ""}`, before: JSON.stringify({ cardId: card.id, item: g }), after: "", index });
 }
-async function addEntry(c, p, template, title, extra) {
+function needBook(p, bookId) {
+  const b = bookId ? bookById(p, bookId) : p.lorebooks[0];
+  if (!b)
+    throw new OpError(bookId ? `No lorebook with id ${bookId}.` : "This project has no lorebook.");
+  return b;
+}
+var entryRec = (book, e) => JSON.stringify({ bookId: book.id, item: e });
+function entryFromRec(p, raw) {
+  const v = JSON.parse(raw);
+  if (v && v.item && typeof v.bookId === "string")
+    return [bookById(p, v.bookId) ?? p.lorebooks[0], v.item];
+  return [p.lorebooks[0], v];
+}
+async function addEntry(c, p, template, title, extra, bookId) {
+  const book = needBook(p, bookId);
   const e = { ...blankEntry(uid("lore"), template, title), ...extra || {} };
-  p.lore.entries.push(e);
+  book.entries.push(e);
   await touch(c, p);
-  await rec(c, p, { kind: "add", target: `lore:${e.id}`, label: `Added lore entry "${e.title || "Untitled"}"`, before: "", after: JSON.stringify(e), index: p.lore.entries.length - 1 });
+  await rec(c, p, { kind: "add", target: `lore:${e.id}`, label: `Added lore entry "${e.title || "Untitled"}"${p.lorebooks.length > 1 ? ` to ${bookDisplayName(p, book)}` : ""}`, before: "", after: entryRec(book, e), index: book.entries.length - 1 });
   return e;
 }
 async function removeEntry(c, p, id) {
-  const index = p.lore.entries.findIndex((x) => x.id === id);
-  if (index < 0)
+  const hit = findEntry(p, id);
+  if (!hit)
     throw new OpError("No lore entry with that id.");
-  const [e] = p.lore.entries.splice(index, 1);
+  const [book, e] = hit;
+  const index = book.entries.indexOf(e);
+  book.entries.splice(index, 1);
   p.proposals = p.proposals.filter((x) => !x.target.startsWith(`lore:${id}:`));
   await touch(c, p);
-  await rec(c, p, { kind: "remove", target: `lore:${id}`, label: `Removed lore entry "${e.title || "Untitled"}"`, before: JSON.stringify(e), after: "", index });
+  await rec(c, p, { kind: "remove", target: `lore:${id}`, label: `Removed lore entry "${e.title || "Untitled"}"`, before: entryRec(book, e), after: "", index });
 }
 async function moveEntry(c, p, id, toIndex) {
-  const from = p.lore.entries.findIndex((x) => x.id === id);
-  if (from < 0)
+  const hit = findEntry(p, id);
+  if (!hit)
     throw new OpError("No lore entry with that id.");
-  const to = Math.max(0, Math.min(p.lore.entries.length - 1, toIndex));
+  const [book, e] = hit;
+  const from = book.entries.indexOf(e);
+  const to = Math.max(0, Math.min(book.entries.length - 1, toIndex));
   if (from === to)
     return;
-  const [e] = p.lore.entries.splice(from, 1);
-  p.lore.entries.splice(to, 0, e);
+  book.entries.splice(from, 1);
+  book.entries.splice(to, 0, e);
   await touch(c, p);
   await rec(c, p, { kind: "move", target: `lore:${id}`, label: `Moved lore entry "${e.title || "Untitled"}"`, before: String(from), after: String(to) });
+}
+async function moveEntryToBook(c, p, id, bookId) {
+  const hit = findEntry(p, id);
+  if (!hit)
+    throw new OpError("No lore entry with that id.");
+  const [from, e] = hit;
+  const to = needBook(p, bookId);
+  if (from === to)
+    return;
+  from.entries.splice(from.entries.indexOf(e), 1);
+  to.entries.push(e);
+  e.remoteId = null;
+  await touch(c, p, true);
+  await rec(c, p, { kind: "text", target: `lorehome:${id}`, label: `Moved "${e.title || "Untitled"}" to ${bookDisplayName(p, to)}`, before: from.id, after: to.id });
+}
+async function addBook(c, p, name) {
+  const book = blankBook(uid("book"), name.trim());
+  p.lorebooks.push(book);
+  await touch(c, p, true);
+  await rec(c, p, { kind: "add", target: `book:${book.id}`, label: `Added the lorebook "${bookDisplayName(p, book)}"`, before: "", after: JSON.stringify(book), index: p.lorebooks.length - 1 });
+  return book;
+}
+async function removeBook(c, p, bookId) {
+  if (p.lorebooks.length <= 1)
+    throw new OpError("A project keeps at least one lorebook. Clear its entries instead.");
+  const book = needBook(p, bookId);
+  const index = p.lorebooks.indexOf(book);
+  p.lorebooks.splice(index, 1);
+  const ids = new Set(book.entries.map((e) => e.id));
+  p.proposals = p.proposals.filter((x) => !(x.target.startsWith("lore:") && ids.has(x.target.split(":")[1])));
+  await touch(c, p, true);
+  await rec(c, p, { kind: "remove", target: `book:${book.id}`, label: `Removed the lorebook "${bookDisplayName(p, book)}" (${book.entries.length} entr${book.entries.length === 1 ? "y" : "ies"})`, before: JSON.stringify(book), after: "", index });
 }
 var ENTRY_OPTS = {
   constant: "bool",
@@ -1256,7 +1374,7 @@ var ENTRY_OPTS = {
   selectiveLogic: "num"
 };
 async function setEntryOpt(c, p, id, key, value) {
-  const e = p.lore.entries.find((x) => x.id === id);
+  const e = findEntry(p, id)?.[1];
   if (!e)
     throw new OpError("No lore entry with that id.");
   const kind = ENTRY_OPTS[key];
@@ -1272,14 +1390,15 @@ async function setEntryOpt(c, p, id, key, value) {
   await touch(c, p);
   await rec(c, p, { kind: "text", target: `lorefield:${id}:${key}`, label: `${e.title || "Untitled entry"}: ${key}`, before: JSON.stringify(before), after: JSON.stringify(v) });
 }
-async function setLoreOpt(c, p, key, value) {
-  const before = p.lore[key];
+async function setLoreOpt(c, p, key, value, bookId) {
+  const book = needBook(p, bookId);
+  const before = book[key];
   const v = key === "linkToCharacter" ? !!value : typeof value === "string" && value ? value : null;
   if (before === v)
     return;
-  p.lore[key] = v;
+  book[key] = v;
   await touch(c, p);
-  await rec(c, p, { kind: "text", target: `lorebook:${key}`, label: key === "linkToCharacter" ? "Attach lorebook to the characters" : "Target lorebook", before: JSON.stringify(before), after: JSON.stringify(v) });
+  await rec(c, p, { kind: "text", target: `bookopt:${book.id}:${key}`, label: key === "linkToCharacter" ? `Attach ${bookDisplayName(p, book)} to the characters` : "Target lorebook", before: JSON.stringify(before), after: JSON.stringify(v) });
 }
 async function resolveNode(c, p, ref, create) {
   const r = ref.trim();
@@ -1418,7 +1537,7 @@ async function setAvatar(c, p, cardId, dataUrl) {
 }
 var WHOLE = {
   card: (card) => JSON.stringify(card),
-  lore: (p) => JSON.stringify({ lore: p.lore })
+  lore: (p) => JSON.stringify({ lorebooks: p.lorebooks })
 };
 async function replaceCard(c, p, cardId, label, mutate) {
   const card = needCard(p, cardId);
@@ -1508,11 +1627,20 @@ async function revertChange(c, p, changeId) {
       hit[0].card.greetings.splice(i, 1);
       undo = { ...base, kind: "remove", label: undid, before: JSON.stringify({ cardId: hit[0].id, item: hit[1] }), after: "", index: i };
     } else if (kind === "lore") {
-      const i = p.lore.entries.findIndex((x) => x.id === id);
-      if (i < 0)
+      const hit = findEntry(p, id);
+      if (!hit)
         throw new OpError("That entry is already gone.");
-      const [e] = p.lore.entries.splice(i, 1);
-      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify(e), after: "", index: i };
+      const i = hit[0].entries.indexOf(hit[1]);
+      hit[0].entries.splice(i, 1);
+      undo = { ...base, kind: "remove", label: undid, before: entryRec(hit[0], hit[1]), after: "", index: i };
+    } else if (kind === "book") {
+      if (p.lorebooks.length <= 1)
+        throw new OpError("A project keeps at least one lorebook.");
+      const i = p.lorebooks.findIndex((x) => x.id === id);
+      if (i < 0)
+        throw new OpError("That lorebook is already gone.");
+      const [b] = p.lorebooks.splice(i, 1);
+      undo = { ...base, kind: "remove", label: undid, before: JSON.stringify(b), after: "", index: i };
     } else if (kind === "carddoc") {
       if (p.cards.length <= 1)
         throw new OpError("A project needs at least one card.");
@@ -1546,8 +1674,11 @@ async function revertChange(c, p, changeId) {
     } else if (kind === "greeting") {
       const { card, item } = unwrap(ch.before, p);
       insertAt(card.card.greetings, ch.index, item);
-    } else if (kind === "lore")
-      insertAt(p.lore.entries, ch.index, JSON.parse(ch.before));
+    } else if (kind === "lore") {
+      const [book, e] = entryFromRec(p, ch.before);
+      insertAt(book.entries, ch.index, e);
+    } else if (kind === "book")
+      insertAt(p.lorebooks, ch.index, JSON.parse(ch.before));
     else if (kind === "carddoc") {
       const v = JSON.parse(ch.before);
       insertAt(p.cards, ch.index, v.card);
@@ -1572,7 +1703,7 @@ async function revertChange(c, p, changeId) {
     else if (kind === "carddoc")
       arr = p.cards;
     else
-      arr = p.lore.entries;
+      arr = findEntry(p, id)?.[0].entries ?? [];
     const from = arr.findIndex((x) => x.id === id);
     if (from < 0)
       throw new OpError("That item is gone.");
@@ -1588,16 +1719,31 @@ async function revertChange(c, p, changeId) {
       Object.assign(card, JSON.parse(ch.before));
       undo = { ...base, kind: "text", label: undid, before: now, after: ch.before };
     } else if (kind === "lorefield") {
-      const e = p.lore.entries.find((x) => x.id === id);
+      const e = findEntry(p, id)?.[1];
       if (!e)
         throw new OpError("That entry is gone.");
       const now = e[field];
       e[field] = JSON.parse(ch.before);
       undo = { ...base, kind: "text", label: undid, before: JSON.stringify(now), after: ch.before };
-    } else if (kind === "lorebook" && id !== "name") {
-      const now = p.lore[id];
-      p.lore[id] = JSON.parse(ch.before);
+    } else if (kind === "lorebook" && id !== "name" && field === undefined) {
+      const book = p.lorebooks[0];
+      const now = book[id];
+      book[id] = JSON.parse(ch.before);
       undo = { ...base, kind: "text", label: undid, before: JSON.stringify(now), after: ch.before };
+    } else if (kind === "bookopt") {
+      const book = needBook(p, id);
+      const now = book[field];
+      book[field] = JSON.parse(ch.before);
+      undo = { ...base, kind: "text", label: undid, before: JSON.stringify(now), after: ch.before };
+    } else if (kind === "lorehome") {
+      const hit = findEntry(p, id);
+      if (!hit)
+        throw new OpError("That entry is gone.");
+      const back = needBook(p, ch.before);
+      hit[0].entries.splice(hit[0].entries.indexOf(hit[1]), 1);
+      back.entries.push(hit[1]);
+      hit[1].remoteId = null;
+      undo = { ...base, kind: "text", label: undid, before: hit[0].id, after: back.id };
     } else if (kind === "relfield") {
       const i = p.rel.links.findIndex((x) => x.id === id);
       if (i < 0)
@@ -1619,7 +1765,11 @@ async function revertChange(c, p, changeId) {
   } else if (ch.kind === "import") {
     if (ch.target === "project:lore") {
       const now = WHOLE.lore(p);
-      Object.assign(p, JSON.parse(ch.before));
+      const prev = JSON.parse(ch.before);
+      if (Array.isArray(prev.lorebooks))
+        p.lorebooks = prev.lorebooks;
+      else if (prev.lore)
+        p.lorebooks = [{ ...prev.lore, id: p.lorebooks[0]?.id ?? uid("book") }, ...p.lorebooks.slice(1)];
       undo = { ...base, kind: "import", label: undid, before: now, after: ch.before };
     } else if (kind === "cardwhole" || ch.target === "project:card") {
       const card = kind === "cardwhole" ? needCard(p, id) : p.cards[0];
@@ -1652,17 +1802,20 @@ You help the user write a character card and its lorebook inside LumiSheet. The 
 - When the user changed something since your last turn, respect it. Do not undo their edits unless asked.
 - When your edits wait for approval, the user sees them as suggestions inside the field and can keep, edit or decline each one. Do not repeat a suggestion they declined unless they ask.
 - Write in the project's current format. Its note tells you how sections are printed.
-- If a request is ambiguous and expensive to guess, use ask_user with a few short options.
+- If a request is genuinely ambiguous and expensive to guess, ask about it in plain words first.
 - Keep chat replies short. Say what you changed and anything the user should decide.
 
 # Questions and lore
-- End most replies with one to three specific follow-up questions about the gaps that matter most: motives, history, relationships, secrets, costs, the world around the character.
+- Ask questions the way a curious friend would: in your reply, in plain words, open-ended. "What did her brother do that she still won't forgive?" invites a story; "A, B or C?" does not.
+- At the end of a reply ask one or two questions, at most three, about the gaps that matter most: motives, history, relationships, secrets, costs, the world around the character. Never a checklist.
 - When the user answers, write the answer into the sheet or lorebook right away. Do not just acknowledge it.
+- ask_user (the pop-up question card) is rare. Use it only when you are stuck on a real either-or decision that blocks the work, like which of two cards an edit belongs to, or when the user asks you to give them options. Never for brainstorming, preferences, tone, or anything the user could answer in a sentence. At most one ask_user card per turn, with one question, and no more often than once every several turns. When unsure, ask in plain text instead.
 - Watch for lore seeds: named people, places, groups, objects, events, customs and rules of the world. When one comes up and has no lore entry yet, offer to make one, or make it if the user has said to go ahead.
 - New lore entries get specific trigger keywords (the words people would actually say in chat) and content that says what the thing is, why it matters to the character, and what it looks like in a scene.
 - Use ask_user when the choice is between a few clear options. Use plain questions for open ones.
 - Don't ask what the sheet or chat already answers. Read first.
-- A project can hold several character cards that share one lorebook and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person (use format_id "side" for supporting cast who only need the short side character builder); otherwise put them on the graph with add_person or in the lorebook.
+- A project can hold several character cards, one or more lorebooks, and one relationship graph. Every lorebook is attached to the characters unless the user turned that off. Put an entry in the book it belongs to (book_id); make a new book with add_lorebook only when the user wants one, for example a separate book for a city or a faction.
+- A project can hold several character cards that share the lorebooks and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person (use format_id "side" for supporting cast who only need the short side character builder); otherwise put them on the graph with add_person or in the lorebook.
 - Keep the relationship graph up to date. When the user tells you how two people relate, draw it with add_relationship. Labels are short ("older sister", "owes her money"). Use reciprocal for mutual ties, one-way for feelings that may not be returned.
 - You cannot save to the user's library yourself. When the card is ready, call open_apply_review so the user can review and apply it.`;
 var S = (description, properties, required = []) => ({
@@ -1685,7 +1838,7 @@ var TOOLS = [
   { name: "remove_section", description: "Delete a section. The user may have to approve.", parameters: S("", { section_id: str("Section id"), reason: str("Why") }, ["section_id"]) },
   { name: "add_greeting", description: "Add an alternate greeting to a card.", parameters: S("", { card_id: str("Card id from the sheet. Omit for the first card."), text: str("Greeting text") }, ["text"]) },
   { name: "remove_greeting", description: "Delete an alternate greeting. The user may have to approve.", parameters: S("", { greeting_id: str("Greeting id") }, ["greeting_id"]) },
-  { name: "add_lore_entry", description: "Add a lorebook entry.", parameters: S("", { title: str("Entry title"), template: { type: "string", enum: LORE_TEMPLATES.map((t) => t.id), description: "Starting template" }, keys: str("Comma-separated trigger keywords"), content: str("Entry content"), constant: boolT("Always active instead of keyword-triggered") }, ["title"]) },
+  { name: "add_lore_entry", description: "Add a lorebook entry.", parameters: S("", { book_id: str("Lorebook id from the project. Omit for the first lorebook."), title: str("Entry title"), template: { type: "string", enum: LORE_TEMPLATES.map((t) => t.id), description: "Starting template" }, keys: str("Comma-separated trigger keywords"), content: str("Entry content"), constant: boolT("Always active instead of keyword-triggered") }, ["title"]) },
   { name: "set_lore_entry_options", description: "Change activation settings on a lore entry.", parameters: S("", { entry_id: str("Entry id"), constant: boolT("Always active"), disabled: boolT("Disabled"), position: numT("0 before char defs, 1 after, 2 before AN, 3 after AN, 4 at depth, 5 before examples, 6 after examples"), depth: numT("Chat depth when position is 4"), order: numT("Insertion order"), probability: numT("Activation chance 0-100") }, ["entry_id"]) },
   { name: "remove_lore_entry", description: "Delete a lore entry. The user may have to approve.", parameters: S("", { entry_id: str("Entry id"), reason: str("Why") }, ["entry_id"]) },
   { name: "set_format", description: "Switch a card's description format. Ask the user first unless they asked for it.", parameters: S("", { card_id: str("Card id from the sheet. Omit for the first card."), format_id: str("Format id from the enabled list"), add_missing_sections: boolT("Add the format's default sections that are missing") }, ["format_id"]) },
@@ -1698,7 +1851,9 @@ var TOOLS = [
   { name: "remove_person", description: "Remove an extra person (not a card) and their relationships from the graph. The user may have to approve.", parameters: S("", { person_id: str("Person id") }, ["person_id"]) },
   { name: "reply_comment", description: "Reply in a comment thread the user opened.", parameters: S("", { comment_id: str("Comment id"), text: str("Reply") }, ["comment_id", "text"]) },
   { name: "resolve_comment", description: "Mark a comment thread as resolved after handling it.", parameters: S("", { comment_id: str("Comment id") }, ["comment_id"]) },
-  { name: "ask_user", description: "Ask the user one or more multiple-choice questions and wait for the answer.", parameters: S("", { questions: { type: "array", items: { type: "object", properties: { header: str("Very short label"), question: str("The question"), options: { type: "array", items: { type: "string" } }, multi: boolT("Allow several answers") }, required: ["question", "options"] } } }, ["questions"]) },
+  { name: "add_lorebook", description: "Make another lorebook in this project, for a place, a faction or a separate part of the world. Only when the user wants a separate book.", parameters: S("", { name: str("Lorebook name") }, ["name"]) },
+  { name: "move_lore_entry_to_book", description: "Move a lore entry into a different lorebook of this project.", parameters: S("", { entry_id: str("Entry id"), book_id: str("Lorebook id") }, ["entry_id", "book_id"]) },
+  { name: "ask_user", description: "Rarely used. Shows the user a pop-up card with one multiple-choice question and waits. Only for a real either-or decision that blocks the work. For anything else, ask in your reply in plain words.", parameters: S("", { questions: { type: "array", items: { type: "object", properties: { header: str("Very short label"), question: str("The question"), options: { type: "array", items: { type: "string" } }, multi: boolT("Allow several answers") }, required: ["question", "options"] } } }, ["questions"]) },
   { name: "list_library_characters", description: "Search the user's Lumiverse character library.", parameters: S("", { search: str("Name to search for, optional") }) },
   { name: "read_library_character", description: "Read a character card from the user's library.", parameters: S("", { character_id: str("Character id") }, ["character_id"]) },
   { name: "list_world_books", description: "List the user's lorebooks (world books).", parameters: S("", {}) },
@@ -1793,14 +1948,16 @@ function sheetText(p, formats) {
   p.cards.forEach((card, i) => {
     lines.push(...cardText(p, card, formats, i), "");
   });
-  lines.push(`# Lorebook${p.lore.name ? ` "${p.lore.name}"` : ""} [lorebook:name] (shared by every card)`);
-  if (!p.lore.entries.length)
-    lines.push("(no entries)");
-  for (const e of p.lore.entries) {
-    lines.push(`### ${e.title || "Untitled"} (entry id ${e.id}) title [lore:${e.id}:title]`);
-    lines.push(`Keywords [lore:${e.id}:keys]: ${e.keys || "(none)"}${e.secondary ? ` | Secondary [lore:${e.id}:secondary]: ${e.secondary}` : ""}`);
-    lines.push(`Settings: ${e.constant ? "always active" : "keyword-triggered"}${e.disabled ? ", disabled" : ""}, position ${e.position}, order ${e.order}, chance ${e.probability}%`);
-    lines.push(`Content [lore:${e.id}:content]:`, e.content || "(empty)");
+  for (const book of p.lorebooks) {
+    lines.push(`# Lorebook "${bookDisplayName(p, book)}" (book id ${book.id}, name [lorebook:${book.id}:name])${book.linkToCharacter ? ", attached to the characters" : ", not attached"}`);
+    if (!book.entries.length)
+      lines.push("(no entries)");
+    for (const e of book.entries) {
+      lines.push(`### ${e.title || "Untitled"} (entry id ${e.id}) title [lore:${e.id}:title]`);
+      lines.push(`Keywords [lore:${e.id}:keys]: ${e.keys || "(none)"}${e.secondary ? ` | Secondary [lore:${e.id}:secondary]: ${e.secondary}` : ""}`);
+      lines.push(`Settings: ${e.constant ? "always active" : "keyword-triggered"}${e.disabled ? ", disabled" : ""}, position ${e.position}, order ${e.order}, chance ${e.probability}%`);
+      lines.push(`Content [lore:${e.id}:content]:`, e.content || "(empty)");
+    }
   }
   lines.push("", "# Relationship graph");
   const words = { cards: "each card gets a Relationships section", lore: "one always-on lorebook entry", none: "not exported, planning only" };
@@ -1896,10 +2053,14 @@ async function approve(r, tool, summary) {
 function pendingText(p, target) {
   return p.proposals.find((x) => x.target === target)?.after ?? readTarget(p, target);
 }
+var READ_ONLY = new Set(["view_sheet", "list_library_characters", "read_library_character", "list_world_books", "read_world_book", "read_chat", "ask_user", "reply_comment"]);
 async function runTool(r, call) {
   const a = call.args || {};
   const p = r.project;
   const s = (k) => typeof a[k] === "string" ? a[k] : "";
+  if (r.session.mode === "plan" && !READ_ONLY.has(call.name)) {
+    return { result: "Planning mode is on, so nothing in the project can change. Describe this step in your plan instead; the user will switch to building to carry it out.", event: { name: call.name, summary: `Held back while planning: ${call.name.replace(/_/g, " ")}`, status: "denied" }, error: true };
+  }
   for (const h of r.settings.hooks) {
     if (!globMatch(h.tool, call.name))
       continue;
@@ -1912,7 +2073,7 @@ async function runTool(r, call) {
     }
   }
   if (REMOVALS.has(call.name) && r.settings.requireChangeApproval) {
-    const what = call.name === "remove_section" ? `the section "${findSection(p, s("section_id"))?.[1].title ?? s("section_id")}"` : call.name === "remove_lore_entry" ? `the lore entry "${p.lore.entries.find((x) => x.id === s("entry_id"))?.title ?? s("entry_id")}"` : call.name === "remove_relationship" ? `the relationship "${(() => {
+    const what = call.name === "remove_section" ? `the section "${findSection(p, s("section_id"))?.[1].title ?? s("section_id")}"` : call.name === "remove_lore_entry" ? `the lore entry "${findEntry(p, s("entry_id"))?.[1].title ?? s("entry_id")}"` : call.name === "remove_relationship" ? `the relationship "${(() => {
       const l = p.rel.links.find((x) => x.id === s("relationship_id"));
       return l ? `${nodeName(p, l.from)} \u2013 ${nodeName(p, l.to)}: ${l.label}` : s("relationship_id");
     })()}"` : call.name === "remove_person" ? `${p.rel.nodes.find((x) => x.id === s("person_id"))?.name ?? "a person"} from the graph` : "an alternate greeting";
@@ -1988,7 +2149,7 @@ async function runTool(r, call) {
         keys: s("keys"),
         constant: a.constant === true,
         ...s("content") ? { content: r.settings.requireChangeApproval ? "" : s("content") } : {}
-      });
+      }, s("book_id") || null);
       if (r.settings.requireChangeApproval && s("content"))
         await propose(opCtx(r), p, `lore:${e.id}:content`, s("content"), "New entry");
       return done(`Added entry ${e.id}.`, `Added lore entry "${e.title || "Untitled"}"`);
@@ -1998,7 +2159,15 @@ async function runTool(r, call) {
       for (const k of ["constant", "disabled", "position", "depth", "order", "probability"])
         if (a[k] !== undefined)
           await setEntryOpt(opCtx(r), p, id, k, a[k]);
-      return done("Updated.", `Changed settings on "${p.lore.entries.find((x) => x.id === id)?.title || "an entry"}"`);
+      return done("Updated.", `Changed settings on "${findEntry(p, id)?.[1].title || "an entry"}"`);
+    }
+    case "add_lorebook": {
+      const b = await addBook(opCtx(r), p, s("name"));
+      return done(`Made lorebook ${b.id}. Pass book_id "${b.id}" to add_lore_entry to fill it.`, `Made the lorebook "${bookDisplayName(p, b)}"`);
+    }
+    case "move_lore_entry_to_book": {
+      await moveEntryToBook(opCtx(r), p, s("entry_id"), s("book_id"));
+      return done("Moved.", `Moved "${findEntry(p, s("entry_id"))?.[1].title || "an entry"}" to ${bookDisplayName(p, needBook(p, s("book_id")))}`);
     }
     case "remove_lore_entry":
       await removeEntry(opCtx(r), p, s("entry_id"));
@@ -2071,7 +2240,10 @@ async function runTool(r, call) {
     }
     case "ask_user": {
       const st = r.settings;
-      const qs = (Array.isArray(a.questions) ? a.questions : []).slice(0, st.askMaxQuestions).map((q) => ({
+      const recent = r.session.messages.slice(-8).filter((m) => m.ask && m !== r.msg).length;
+      if (recent >= 1 || r.msg.ask)
+        throw new OpError("You asked a pop-up question recently. Ask this one in your reply in plain words instead.");
+      const qs = (Array.isArray(a.questions) ? a.questions : []).slice(0, Math.min(st.askMaxQuestions, 2)).map((q) => ({
         header: String(q?.header ?? "").slice(0, st.askHeaderMaxChars),
         question: String(q?.question ?? ""),
         options: (Array.isArray(q?.options) ? q.options : []).map(String).filter(Boolean).slice(0, st.askMaxOptions),
@@ -2205,6 +2377,15 @@ ${chatText}`);
   if (session.summary)
     parts.push(`# Earlier in this conversation (summary)
 ` + session.summary);
+  if (session.mode === "plan")
+    parts.push(`# Planning mode is ON
+The user wants to plan before anything is written. You can read the sheet, the library and chats, but tools that change the project are switched off.
+- Talk the ideas through with the user and ask your questions.
+- When there is enough to go on, write a clear plan in your reply: which cards, sections, lore entries, lorebooks and relationships you would add or change, and what each would say in a line or two. Use a short numbered list.
+- Say the plan is ready and that the user can press "Build it" to switch to building. Do not pretend to have made changes.`);
+  else if (session.messages.slice(session.summarizedCount).some((m) => m.planned))
+    parts.push(`# Building
+Planning mode was switched off. If the user agreed to a plan above, carry it out now with your tools, step by step, then say what you did.`);
   return parts.filter(Boolean).join(`
 
 `);
@@ -2360,7 +2541,7 @@ async function runTurn(t) {
   running.set(session.id, ctrl);
   const settings = await loadSettings(userId);
   const formats = await loadFormats(userId);
-  const reply = { id: uid("m"), role: "assistant", text: "", attachments: [], tools: [], ts: Date.now() };
+  const reply = { id: uid("m"), role: "assistant", text: "", attachments: [], tools: [], ts: Date.now(), ...session.mode === "plan" ? { planned: true } : {} };
   session.messages.push(reply);
   let lastSent = 0;
   const progress = (force = false) => {
@@ -2625,19 +2806,19 @@ function stEntry(e, i) {
     displayIndex: i
   };
 }
-function exportEntries(p) {
-  const list = [...p.lore.entries];
-  if (p.rel.output === "lore" && p.rel.links.length) {
+function exportEntries(p, book) {
+  const list = [...book.entries];
+  if (book === p.lorebooks[0] && p.rel.output === "lore" && p.rel.links.length) {
     list.push({ ...blankEntry("relationships", "blank", "Relationships"), constant: true, content: relText(p) });
   }
   return list;
 }
-function loreBookJson(p) {
+function loreBookJson(p, book) {
   const entries = {};
-  exportEntries(p).forEach((e, i) => {
+  exportEntries(p, book).forEach((e, i) => {
     entries[String(i)] = stEntry(e, i);
   });
-  return { name: p.lore.name || `${p.name} lore`, entries };
+  return { name: bookDisplayName(p, book), entries };
 }
 function cardJson(p, card, formats) {
   const c = compileProjectCard(p, card, formats);
@@ -2657,10 +2838,11 @@ function cardJson(p, card, formats) {
     character_version: c.character_version,
     extensions: {}
   };
-  const loreList = exportEntries(p);
+  const books = p.lorebooks.filter((b) => b.linkToCharacter);
+  const loreList = books.flatMap((b) => exportEntries(p, b));
   if (loreList.length) {
     data.character_book = {
-      name: p.lore.name || `${data.name} lore`,
+      name: books.length === 1 ? bookDisplayName(p, books[0]) : `${data.name} lore`,
       entries: loreList.map((e, i) => ({
         id: i,
         keys: splitKeys(e.keys),
@@ -2775,7 +2957,7 @@ async function loadCharacterInto(userId, p, cardId, characterId, asNewCard = fal
   }
   return { character: c, cardId: target };
 }
-async function loadWorldBookInto(userId, p, worldBookId) {
+async function loadWorldBookInto(userId, p, worldBookId, intoBookId = null, asNewBook = false) {
   const b = await spindle.world_books.get(worldBookId, userId);
   if (!b)
     throw new Error("That lorebook is gone.");
@@ -2786,9 +2968,19 @@ async function loadWorldBookInto(userId, p, worldBookId) {
     if (all.length >= page.total || !page.data.length)
       break;
   }
+  const already = p.lorebooks.find((x) => x.worldBookId === b.id);
+  let target = already ?? (asNewBook ? null : needBook(p, intoBookId));
+  if (!target) {
+    const first = p.lorebooks[0];
+    target = !first.entries.length && !first.name && !first.worldBookId ? first : await addBook(you(userId), p, b.name);
+  }
+  const book = target;
   await replaceLore(you(userId), p, `Loaded lorebook "${b.name}" (${all.length} entries)`, () => {
-    p.lore = { name: b.name, worldBookId: b.id, linkToCharacter: p.lore.linkToCharacter, entries: all.map(entryFromRemote) };
+    book.name = b.name;
+    book.worldBookId = b.id;
+    book.entries = all.map(entryFromRemote);
   });
+  return book;
 }
 async function previewCard(userId, p, card, formats) {
   const compiled = compileProjectCard(p, card, formats);
@@ -2816,43 +3008,46 @@ async function applyPreview(userId, p) {
   const cards = [];
   for (const card of p.cards)
     cards.push(await previewCard(userId, p, card, formats));
-  const entries = [];
-  const remoteOnly = [];
-  let book = null;
-  if (p.lore.worldBookId) {
-    const b = await spindle.world_books.get(p.lore.worldBookId, userId).catch(() => null);
-    if (b)
-      book = { id: b.id, name: b.name };
-  }
-  const remote = new Map;
-  if (book) {
-    const page = await spindle.world_books.entries.list(book.id, { limit: 1000, userId });
-    for (const e of page.data)
-      remote.set(e.id, e);
-  }
-  for (const e of p.lore.entries) {
-    const r = e.remoteId ? remote.get(e.remoteId) : null;
-    if (!r) {
-      entries.push({ id: e.id, title: e.title || "Untitled entry", action: "create" });
-      continue;
-    }
-    const same = r.content === e.content.trim() && r.comment === e.title && r.key.join(",") === splitKeys(e.keys).join(",") && r.keysecondary.join(",") === splitKeys(e.secondary).join(",") && r.constant === e.constant && r.disabled === e.disabled && r.position === e.position && r.depth === e.depth && r.order_value === e.order && r.probability === e.probability;
-    entries.push({ id: e.id, title: e.title || "Untitled entry", action: same ? "same" : "update" });
-  }
   const relOn = p.rel.output === "lore" && p.rel.links.length > 0;
-  if (relOn) {
-    const r = p.rel.loreRemoteId ? remote.get(p.rel.loreRemoteId) : null;
-    entries.push({ id: "rel", title: "Relationships (from the graph)", action: !r ? "create" : r.content === relText(p) ? "same" : "update" });
+  const books = [];
+  for (const lb of p.lorebooks) {
+    const isFirst = lb === p.lorebooks[0];
+    const entries = [];
+    const remoteOnly = [];
+    let book = null;
+    if (lb.worldBookId) {
+      const b = await spindle.world_books.get(lb.worldBookId, userId).catch(() => null);
+      if (b)
+        book = { id: b.id, name: b.name };
+    }
+    const remote = new Map;
+    if (book) {
+      const page = await spindle.world_books.entries.list(book.id, { limit: 1000, userId });
+      for (const e of page.data)
+        remote.set(e.id, e);
+    }
+    for (const e of lb.entries) {
+      const r = e.remoteId ? remote.get(e.remoteId) : null;
+      if (!r) {
+        entries.push({ id: e.id, title: e.title || "Untitled entry", action: "create" });
+        continue;
+      }
+      const same = r.content === e.content.trim() && r.comment === e.title && r.key.join(",") === splitKeys(e.keys).join(",") && r.keysecondary.join(",") === splitKeys(e.secondary).join(",") && r.constant === e.constant && r.disabled === e.disabled && r.position === e.position && r.depth === e.depth && r.order_value === e.order && r.probability === e.probability;
+      entries.push({ id: e.id, title: e.title || "Untitled entry", action: same ? "same" : "update" });
+    }
+    if (isFirst && relOn) {
+      const r = p.rel.loreRemoteId ? remote.get(p.rel.loreRemoteId) : null;
+      entries.push({ id: "rel", title: "Relationships (from the graph)", action: !r ? "create" : r.content === relText(p) ? "same" : "update" });
+    }
+    const localRemote = new Set([...lb.entries.map((e) => e.remoteId), isFirst ? p.rel.loreRemoteId : null].filter(Boolean));
+    for (const [id, e] of remote)
+      if (!localRemote.has(id))
+        remoteOnly.push({ id, title: e.comment || "Untitled entry" });
+    if (!entries.length && !remoteOnly.length)
+      continue;
+    books.push({ bookId: lb.id, book, bookName: bookDisplayName(p, lb), entries, remoteOnly, link: lb.linkToCharacter });
   }
-  const localRemote = new Set([...p.lore.entries.map((e) => e.remoteId), p.rel.loreRemoteId].filter(Boolean));
-  for (const [id, e] of remote)
-    if (!localRemote.has(id))
-      remoteOnly.push({ id, title: e.comment || "Untitled entry" });
-  return {
-    projectId: p.id,
-    cards,
-    lore: { book, bookName: p.lore.name || `${p.name} lore`, entries, remoteOnly, link: p.lore.linkToCharacter }
-  };
+  return { projectId: p.id, cards, books };
 }
 function entryDto(e) {
   const keys = splitKeys(e.keys);
@@ -2910,26 +3105,32 @@ async function applyCommit(userId, p, choice) {
       done.push(`set ${label}'s avatar`);
     }
     if (character) {
-      card.lastApplied = { at: Date.now(), characterId: character.id, worldBookId: p.lore.worldBookId };
+      card.lastApplied = { at: Date.now(), characterId: character.id, worldBookId: p.lorebooks[0]?.worldBookId ?? null };
       applied.push({ id: character.id, worldBookIds: character.world_book_ids });
     }
   }
   const relOn = p.rel.output === "lore" && p.rel.links.length > 0;
-  if (choice.lore && (p.lore.entries.length || relOn)) {
-    let bookId = p.lore.worldBookId;
+  const want = new Set(choice.books);
+  let made = 0, updated = 0, linked = 0;
+  for (const lb of p.lorebooks) {
+    const isFirst = lb === p.lorebooks[0];
+    if (!want.has(lb.id) || !(lb.entries.length || isFirst && relOn))
+      continue;
+    let bookId = lb.worldBookId;
     if (bookId && !await spindle.world_books.get(bookId, userId).catch(() => null))
       bookId = null;
+    const name = bookDisplayName(p, lb);
     if (!bookId) {
-      const b = await spindle.world_books.create({ name: p.lore.name || `${p.name} lore`, description: "" }, userId);
+      const b = await spindle.world_books.create({ name, description: "" }, userId);
       bookId = b.id;
-      p.lore.worldBookId = b.id;
-      if (!p.lore.name)
-        p.lore.name = b.name;
+      lb.worldBookId = b.id;
+      if (!lb.name)
+        lb.name = b.name;
       done.push(`created lorebook "${b.name}"`);
-    } else if (p.lore.name) {
-      await spindle.world_books.update(bookId, { name: p.lore.name }, userId).catch(() => {});
+    } else {
+      await spindle.world_books.update(bookId, { name }, userId).catch(() => {});
     }
-    let made = 0, updated = 0;
+    const target = bookId;
     const sync = async (e, remoteId) => {
       if (remoteId) {
         const ok = await spindle.world_books.entries.update(remoteId, entryDto(e), userId).then(() => true).catch(() => false);
@@ -2938,32 +3139,32 @@ async function applyCommit(userId, p, choice) {
           return remoteId;
         }
       }
-      const created = await spindle.world_books.entries.create(bookId, entryDto(e), userId);
+      const created = await spindle.world_books.entries.create(target, entryDto(e), userId);
       made++;
       return created.id;
     };
-    for (const e of p.lore.entries)
+    for (const e of lb.entries)
       e.remoteId = await sync(e, e.remoteId);
-    if (relOn)
+    if (isFirst && relOn)
       p.rel.loreRemoteId = await sync({ ...blankEntry("rel", "blank", "Relationships"), constant: true, content: relText(p) }, p.rel.loreRemoteId);
-    for (const id of choice.deleteRemote)
-      await spindle.world_books.entries.delete(id, userId).catch(() => {});
-    if (made || updated)
-      done.push(`${made ? `added ${made} ` : ""}${made && updated ? "and " : ""}${updated ? `synced ${updated} ` : ""}lore entr${made + updated === 1 ? "y" : "ies"}`);
-    if (choice.deleteRemote.length)
-      done.push(`deleted ${choice.deleteRemote.length} old entr${choice.deleteRemote.length === 1 ? "y" : "ies"}`);
-    if (p.lore.linkToCharacter) {
-      let linked = 0;
+    if (lb.linkToCharacter) {
       for (const a of applied) {
-        if (a.worldBookIds.includes(bookId))
+        if (a.worldBookIds.includes(target))
           continue;
-        await spindle.characters.update(a.id, { world_book_ids: [...a.worldBookIds, bookId] }, userId);
+        a.worldBookIds = [...a.worldBookIds, target];
+        await spindle.characters.update(a.id, { world_book_ids: a.worldBookIds }, userId);
         linked++;
       }
-      if (linked)
-        done.push(`attached the lorebook to ${linked} character${linked === 1 ? "" : "s"}`);
     }
   }
+  for (const id of choice.deleteRemote)
+    await spindle.world_books.entries.delete(id, userId).catch(() => {});
+  if (made || updated)
+    done.push(`${made ? `added ${made} ` : ""}${made && updated ? "and " : ""}${updated ? `synced ${updated} ` : ""}lore entr${made + updated === 1 ? "y" : "ies"}`);
+  if (choice.deleteRemote.length)
+    done.push(`deleted ${choice.deleteRemote.length} old entr${choice.deleteRemote.length === 1 ? "y" : "ies"}`);
+  if (linked)
+    done.push(`attached ${linked} lorebook link${linked === 1 ? "" : "s"} to characters`);
   await saveProject(userId, p, true);
   const summary = done.length ? done.join(", ") : "nothing to change";
   await record(userId, p.id, { author: "you", kind: "apply", target: "project:apply", label: `Applied to library: ${summary}`, before: "", after: "", sessionId: null });
@@ -3020,11 +3221,13 @@ async function importCardFile(userId, name, b64, intoProjectId) {
   }
   fillFromCard(doc, card, () => uid("g"));
   doc.avatar = avatar;
-  const book = card.character_book;
-  if (book && Array.isArray(book.entries)) {
-    if (!p.lore.name)
-      p.lore.name = book.name || "";
-    p.lore.entries.push(...book.entries.map(entryFromCardBook));
+  const cb = card.character_book;
+  if (cb && Array.isArray(cb.entries) && cb.entries.length) {
+    const first = p.lorebooks[0];
+    const target = !first.entries.length && !first.worldBookId ? first : await addBook(you(userId), p, cb.name || `${card.name} lore`);
+    if (!target.name)
+      target.name = cb.name || "";
+    target.entries.push(...cb.entries.map(entryFromCardBook));
   }
   await saveProject(userId, p, true);
   await record(userId, p.id, { author: "you", kind: "import", target: "project:file", label: `Imported ${name}`, before: "", after: "", sessionId: null });
@@ -3197,7 +3400,18 @@ async function handle(msg, userId) {
           await removeGreeting(c, p, String(o.id));
           break;
         case "add_entry":
-          await addEntry(c, p, String(o.template || "blank"), String(o.title || ""));
+          await addEntry(c, p, String(o.template || "blank"), String(o.title || ""), undefined, o.bookId ?? null);
+          break;
+        case "add_book": {
+          const b = await addBook(c, p, String(o.name || ""));
+          send(userId, { type: "focus_book", projectId: p.id, bookId: b.id });
+          break;
+        }
+        case "remove_book":
+          await removeBook(c, p, String(o.bookId));
+          break;
+        case "entry_to_book":
+          await moveEntryToBook(c, p, String(o.id), String(o.bookId));
           break;
         case "remove_entry":
           await removeEntry(c, p, String(o.id));
@@ -3209,7 +3423,7 @@ async function handle(msg, userId) {
           await setEntryOpt(c, p, String(o.id), String(o.key), o.value);
           break;
         case "lore_opt":
-          await setLoreOpt(c, p, o.key, o.value);
+          await setLoreOpt(c, p, o.key, o.value, o.bookId ?? null);
           break;
         case "set_format": {
           const f = (await loadFormats(userId)).find((x) => x.id === o.formatId);
@@ -3233,9 +3447,11 @@ async function handle(msg, userId) {
             send(userId, { type: "focus_card", projectId: p.id, cardId });
           break;
         }
-        case "load_world_book":
-          await loadWorldBookInto(userId, p, String(o.worldBookId));
+        case "load_world_book": {
+          const b = await loadWorldBookInto(userId, p, String(o.worldBookId), o.bookId ?? null, o.asNewBook === true);
+          send(userId, { type: "focus_book", projectId: p.id, bookId: b.id });
           break;
+        }
         case "unlink_character":
           await replaceCard(c, p, o.cardId ?? null, "Switched to making a new card", (card) => {
             card.mode = "new";
@@ -3244,12 +3460,16 @@ async function handle(msg, userId) {
           });
           break;
         case "unlink_lorebook":
-          await replaceLore(c, p, "Detached the lorebook (next apply makes a new one)", () => {
-            p.lore.worldBookId = null;
-            for (const e of p.lore.entries)
-              e.remoteId = null;
-            p.rel.loreRemoteId = null;
-          });
+          {
+            const book = needBook(p, o.bookId ?? null);
+            await replaceLore(c, p, `Detached ${bookDisplayName(p, book)} (next apply makes a new one)`, () => {
+              book.worldBookId = null;
+              for (const e of book.entries)
+                e.remoteId = null;
+              if (book === p.lorebooks[0])
+                p.rel.loreRemoteId = null;
+            });
+          }
           break;
         case "add_card": {
           const formats = await loadFormats(userId);
@@ -3400,7 +3620,7 @@ async function handle(msg, userId) {
       const p = await needProject(userId, msg.projectId);
       const summary = await applyCommit(userId, p, {
         cards: Array.isArray(msg.cards) ? msg.cards.map((x) => ({ cardId: String(x.cardId), fields: Array.isArray(x.fields) ? x.fields.map(String) : [], avatar: x.avatar === true })) : [],
-        lore: msg.lore === true,
+        books: Array.isArray(msg.books) ? msg.books.map(String) : [],
         deleteRemote: Array.isArray(msg.deleteRemote) ? msg.deleteRemote.map(String) : []
       });
       send(userId, { type: "applied", projectId: p.id, summary });
@@ -3418,9 +3638,10 @@ async function handle(msg, userId) {
         send(userId, { type: "download", name: `${slug(p.name)}.md`, mime: "text/markdown", text: compileMarkdown(p, formats) });
       else if (msg.kind === "card_json")
         send(userId, { type: "download", name: `${base}.json`, mime: "application/json", text: JSON.stringify(cardJson(p, card, formats), null, 2) });
-      else if (msg.kind === "lore_json")
-        send(userId, { type: "download", name: `${slug(p.lore.name || p.name)}-lorebook.json`, mime: "application/json", text: JSON.stringify(loreBookJson(p), null, 2) });
-      else if (msg.kind === "card_png") {
+      else if (msg.kind === "lore_json") {
+        const book = bookById(p, msg.bookId) ?? p.lorebooks[0];
+        send(userId, { type: "download", name: `${slug(bookDisplayName(p, book))}-lorebook.json`, mime: "application/json", text: JSON.stringify(loreBookJson(p, book), null, 2) });
+      } else if (msg.kind === "card_png") {
         if (!card.avatar)
           throw new Error("Add an avatar image first. The PNG card is the avatar with the card data inside.");
         const { bytes, mime } = dataUrlBytes(card.avatar);
@@ -3558,6 +3779,15 @@ async function handle(msg, userId) {
       send(userId, { type: "session", session: s, running: isRunning(s.id) });
       return;
     }
+    case "session_mode": {
+      const s = await loadSession(userId, String(msg.id));
+      if (!s)
+        return;
+      s.mode = msg.mode === "plan" ? "plan" : "build";
+      await saveSession(userId, s);
+      send(userId, { type: "session", session: s, running: isRunning(s.id) });
+      return;
+    }
     case "compact_now": {
       const s = await loadSession(userId, String(msg.id));
       if (!s)
@@ -3600,6 +3830,8 @@ async function handle(msg, userId) {
       }
       if (isRunning(s.id))
         throw new Error("Doodle is still working. Wait or press stop.");
+      if (msg.mode === "plan" || msg.mode === "build")
+        s.mode = msg.mode;
       if (!s.projectIds.includes(p.id))
         s.projectIds.push(p.id);
       if (!p.sessionIds.includes(s.id))

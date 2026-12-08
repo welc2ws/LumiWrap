@@ -212,6 +212,7 @@ export async function loadSession(userId: string, id: string): Promise<Session |
   if (!Array.isArray(s.projectIds)) s.projectIds = []
   if (!Array.isArray(s.messages)) s.messages = []
   if (!s.lastSeenChange || typeof s.lastSeenChange !== 'object') s.lastSeenChange = {}
+  if (s.mode !== 'plan') s.mode = 'build'
   c.sessions.set(id, s)
   return s
 }
@@ -245,7 +246,7 @@ export function newSession(title: string, projectIds: string[]): Session {
   const now = Date.now()
   return {
     id: uid('s'), title: title || 'New chat', projectIds, messages: [], summary: '', summarizedCount: 0,
-    pinnedChat: null, lastSeenChange: {}, tokensSpent: 0, createdAt: now, updatedAt: now,
+    pinnedChat: null, lastSeenChange: {}, tokensSpent: 0, mode: 'build', createdAt: now, updatedAt: now,
   }
 }
 

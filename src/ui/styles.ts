@@ -147,6 +147,14 @@ select.ls-input{padding:6px 8px}
 .ls-btools{display:none;gap:1px;flex:none}
 .ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{display:flex}
 
+/* planning mode */
+.ls-plantog{flex:none;padding:2px 9px;border-radius:20px;border:1px solid var(--ls-border);background:none;color:var(--ls-muted);font:inherit;font-size:10.5px;font-weight:600;cursor:pointer}
+.ls-plantog:hover{color:var(--ls-text);border-color:var(--ls-border-hover)}
+.ls-plantog.on{border-color:var(--ls-doodle);background:var(--ls-doodle-soft);color:var(--ls-doodle)}
+.ls-planbar{display:flex;align-items:center;gap:8px;margin:0 2px 6px;padding:6px 10px;border-radius:var(--ls-radius);background:var(--ls-doodle-soft);color:var(--ls-text);font-size:11.5px;line-height:1.35}
+.ls-planbar>svg{flex:none;color:var(--ls-doodle)}
+.ls-buildit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+
 /* memory ring */
 .ls-chint .ls-grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ls-ring{position:relative;flex:none;display:grid;place-items:center;width:24px;height:24px;margin:-3px 4px -3px -2px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
@@ -192,8 +200,11 @@ select.ls-input{padding:6px 8px}
 
 /* relationship map */
 .ls-graphwrap{position:relative;margin:4px 0 12px;border-radius:var(--ls-radius-lg);border:1px solid var(--ls-border-soft);background:radial-gradient(circle at 1px 1px,var(--ls-border-soft) 1px,transparent 0) 0 0/22px 22px,var(--ls-deep);overflow:hidden}
-.ls-graph{display:block;width:100%;height:auto;max-height:62vh;touch-action:none;user-select:none}
-.ls.expanded .ls-graph{max-height:70vh}
+.ls-graph{display:block;width:100%;touch-action:none;user-select:none;cursor:grab}
+.ls-graph:active{cursor:grabbing}
+.ls-graphwrap{scroll-margin-top:58px}
+.ls-gzoom{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:2px;padding:3px;border-radius:var(--ls-radius);background:var(--ls-bg);border:1px solid var(--ls-border-soft);box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.ls-gzoom .ls-icon{width:28px;height:28px}
 .ls-gnote{margin:0;padding:6px 10px;font-size:11.5px;color:var(--ls-dim);border-top:1px solid var(--ls-border-soft);background:var(--ls-bg)}
 .ls-gline{fill:none;stroke:var(--ls-border-hover);stroke-width:calc(1.8px * var(--k,1))}
 .ls-gline.two{stroke:var(--ls-primary-muted)}

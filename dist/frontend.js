@@ -105,6 +105,24 @@ var SELECTIVE_LOGIC = [
 function splitKeys(s) {
   return [...new Set(s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean))];
 }
+function allEntries(p) {
+  return p.lorebooks.flatMap((b) => b.entries);
+}
+function findEntry(p, id) {
+  for (const b of p.lorebooks) {
+    const e = b.entries.find((x) => x.id === id);
+    if (e)
+      return [b, e];
+  }
+  return null;
+}
+function bookById(p, id) {
+  return id ? p.lorebooks.find((b) => b.id === id) : undefined;
+}
+function bookDisplayName(p, b) {
+  const i = p.lorebooks.indexOf(b);
+  return b.name.trim() || (i <= 0 ? `${p.name} lore` : `Lorebook ${i + 1}`);
+}
 function cardDisplayName(c) {
   return c.card.name.trim() || c.characterName || "Unnamed card";
 }
@@ -179,13 +197,15 @@ function readTarget(p, target) {
   if (kind === "raw")
     return cardById(p, a)?.rawDescription ?? null;
   if (kind === "lore") {
-    const e = p.lore.entries.find((x) => x.id === a);
+    const e = findEntry(p, a)?.[1];
     if (!e || !LORE_TEXT_FIELDS.includes(b))
       return null;
     return e[b];
   }
-  if (kind === "lorebook" && a === "name")
-    return p.lore.name;
+  if (kind === "lorebook") {
+    const book = b === undefined ? p.lorebooks[0] : bookById(p, a);
+    return book ? book.name : null;
+  }
   if (kind === "rel" && b === "label")
     return p.rel.links.find((x) => x.id === a)?.label ?? null;
   if (kind === "node" && b === "name")
@@ -236,14 +256,17 @@ function writeTarget(p, target, value) {
     return true;
   }
   if (kind === "lore") {
-    const e = p.lore.entries.find((x) => x.id === a);
+    const e = findEntry(p, a)?.[1];
     if (!e || !LORE_TEXT_FIELDS.includes(b))
       return false;
     e[b] = value;
     return true;
   }
-  if (kind === "lorebook" && a === "name") {
-    p.lore.name = value;
+  if (kind === "lorebook") {
+    const book = b === undefined ? p.lorebooks[0] : bookById(p, a);
+    if (!book)
+      return false;
+    book.name = value;
     return true;
   }
   if (kind === "rel" && b === "label") {
@@ -308,15 +331,17 @@ function targetLabel(p, target) {
   if (kind === "raw")
     return `${pre}Description (raw)`;
   if (kind === "lore") {
-    const e = p?.lore.entries.find((x) => x.id === a);
+    const e = p ? findEntry(p, a)?.[1] : undefined;
     const name = e ? e.title || "Untitled entry" : "Removed entry";
     if (!b)
       return `Lore entry: ${name}`;
     const f = b === "keys" ? "keywords" : b === "secondary" ? "secondary keywords" : b === "content" ? "" : b;
     return f ? `${name} (${f})` : name;
   }
-  if (kind === "lorebook")
-    return "Lorebook name";
+  if (kind === "lorebook") {
+    const book = p ? b === undefined ? p.lorebooks[0] : bookById(p, a) : undefined;
+    return p && book && p.lorebooks.length > 1 ? `${bookDisplayName(p, book)} (name)` : "Lorebook name";
+  }
   if (kind === "rel") {
     const l = p?.rel.links.find((x) => x.id === a);
     return l ? `Relationship ${nodeName(p, l.from)} ${l.reciprocal ? "↔" : "→"} ${nodeName(p, l.to)}` : "Relationship";
@@ -426,7 +451,7 @@ function suggestChip(p, target, budget) {
   const [kind, , field] = target.split(":");
   const trimmed = text.trim();
   if (kind === "lore" && field === "keys") {
-    const e = p.lore.entries.find((x) => x.id === target.split(":")[1]);
+    const e = findEntry(p, target.split(":")[1])?.[1];
     if (e && !trimmed && !e.constant)
       return { label: "Suggest keywords", draft: `Suggest trigger keywords for the "${e.title || "untitled"}" lore entry.`, quiet: true };
     return null;
@@ -611,6 +636,14 @@ select.ls-input{padding:6px 8px}
 .ls-btools{display:none;gap:1px;flex:none}
 .ls-block:hover .ls-btools,.ls-block:focus-within .ls-btools{display:flex}
 
+/* planning mode */
+.ls-plantog{flex:none;padding:2px 9px;border-radius:20px;border:1px solid var(--ls-border);background:none;color:var(--ls-muted);font:inherit;font-size:10.5px;font-weight:600;cursor:pointer}
+.ls-plantog:hover{color:var(--ls-text);border-color:var(--ls-border-hover)}
+.ls-plantog.on{border-color:var(--ls-doodle);background:var(--ls-doodle-soft);color:var(--ls-doodle)}
+.ls-planbar{display:flex;align-items:center;gap:8px;margin:0 2px 6px;padding:6px 10px;border-radius:var(--ls-radius);background:var(--ls-doodle-soft);color:var(--ls-text);font-size:11.5px;line-height:1.35}
+.ls-planbar>svg{flex:none;color:var(--ls-doodle)}
+.ls-buildit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+
 /* memory ring */
 .ls-chint .ls-grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ls-ring{position:relative;flex:none;display:grid;place-items:center;width:24px;height:24px;margin:-3px 4px -3px -2px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
@@ -656,8 +689,11 @@ select.ls-input{padding:6px 8px}
 
 /* relationship map */
 .ls-graphwrap{position:relative;margin:4px 0 12px;border-radius:var(--ls-radius-lg);border:1px solid var(--ls-border-soft);background:radial-gradient(circle at 1px 1px,var(--ls-border-soft) 1px,transparent 0) 0 0/22px 22px,var(--ls-deep);overflow:hidden}
-.ls-graph{display:block;width:100%;height:auto;max-height:62vh;touch-action:none;user-select:none}
-.ls.expanded .ls-graph{max-height:70vh}
+.ls-graph{display:block;width:100%;touch-action:none;user-select:none;cursor:grab}
+.ls-graph:active{cursor:grabbing}
+.ls-graphwrap{scroll-margin-top:58px}
+.ls-gzoom{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:2px;padding:3px;border-radius:var(--ls-radius);background:var(--ls-bg);border:1px solid var(--ls-border-soft);box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.ls-gzoom .ls-icon{width:28px;height:28px}
 .ls-gnote{margin:0;padding:6px 10px;font-size:11.5px;color:var(--ls-dim);border-top:1px solid var(--ls-border-soft);background:var(--ls-bg)}
 .ls-gline{fill:none;stroke:var(--ls-border-hover);stroke-width:calc(1.8px * var(--k,1))}
 .ls-gline.two{stroke:var(--ls-primary-muted)}
@@ -1600,6 +1636,10 @@ function setup(ctx) {
     outCardId: null,
     renaming: null,
     editingMsg: null,
+    activeBookId: null,
+    relView: { z: 1, cx: 320, cy: 205, tall: false },
+    closedReasoning: new Set,
+    planNext: false,
     compacting: false
   };
   const send = (m) => ctx.sendToBackend(m);
@@ -1651,6 +1691,7 @@ function setup(ctx) {
   }
   const fmtOf = (c) => S.formats.find((f) => f.id === c.formatId);
   const ac = (p) => cardById(p, S.activeCardId) ?? p.cards[0];
+  const ab = (p) => bookById(p, S.activeBookId) ?? p.lorebooks[0];
   const wide = () => S.expanded && window.innerWidth >= 1050;
   const proposalFor = (p, target) => p.proposals.find((x) => x.target === target);
   function lastAuthors() {
@@ -1772,7 +1813,7 @@ function setup(ctx) {
     const f = snapFocus();
     const mainScroll = root.querySelector('[data-pane="main"]')?.scrollTop ?? 0;
     const thread = root.querySelector(".ls-thread-list");
-    const threadAtBottom = !thread || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+    const threadAtBottom = !thread || stick;
     const threadScroll = thread?.scrollTop ?? 0;
     const overlayScroll = root.querySelector(".ls-obody")?.scrollTop ?? 0;
     root.classList.toggle("expanded", S.expanded);
@@ -1820,17 +1861,36 @@ function setup(ctx) {
   root.addEventListener("focusin", () => setTimeout(fitKeyboard, 300));
   root.addEventListener("focusout", () => setTimeout(fitKeyboard, 300));
   let pendingFocus = null;
+  let stick = true;
+  root.addEventListener("scroll", (e) => {
+    const el = e.target;
+    if (el?.classList?.contains("ls-thread-list"))
+      stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  }, true);
   function renderThreadOnly() {
     const lists = root.querySelectorAll(".ls-thread-list");
     if (!lists.length) {
       render();
       return;
     }
+    const sess = S.session;
+    const last = sess?.messages[sess.messages.length - 1];
     lists.forEach((el) => {
-      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      el.innerHTML = threadHtml();
-      if (atBottom)
+      const keep = el.scrollTop;
+      const reason = last ? el.querySelector(`[data-rb="${CSS.escape(last.id)}"]`) : null;
+      const reasonAtEnd = !reason || reason.scrollHeight - reason.scrollTop - reason.clientHeight < 30;
+      const node = last ? el.querySelector(`[data-mid="${CSS.escape(last.id)}"]`) : null;
+      if (node && last && last.role === "assistant" && !S.approvals.length)
+        node.outerHTML = doodleMsg(last, true);
+      else
+        el.innerHTML = threadHtml();
+      if (stick)
         el.scrollTop = el.scrollHeight;
+      else
+        el.scrollTop = keep;
+      const rb = last ? el.querySelector(`[data-rb="${CSS.escape(last.id)}"]`) : null;
+      if (rb && reasonAtEnd)
+        rb.scrollTop = rb.scrollHeight;
     });
     const btn = root.querySelector('[data-act="send"],[data-act="stop"]');
     if (btn) {
@@ -2074,26 +2134,45 @@ function setup(ctx) {
     </div>`;
     return html;
   }
+  function bookStrip(p, active) {
+    const pills = p.lorebooks.map((b) => {
+      const props = p.proposals.filter((x) => x.target.startsWith("lore:") && b.entries.some((e) => e.id === x.target.split(":")[1])).length;
+      return `<button class="ls-cpill${b.id === active.id ? " on" : ""}" data-act="book-pick" data-id="${b.id}" title="${esc(bookDisplayName(p, b))}">
+        <span class="ls-cpill-av">${I.book}</span><span class="ls-cpill-name">${esc(bookDisplayName(p, b))}</span><span class="ls-sub">${b.entries.length}</span>${props ? `<span class="ls-badge">${props}</span>` : ""}</button>`;
+    }).join("");
+    const add = `<span style="position:relative;flex:none"><button class="ls-cpill add" data-act="menu" data-menu="add-book" title="Add a lorebook to this project">${I.plus}<span class="ls-cpill-name">Book</span></button>
+      ${S.menu === "add-book" ? `<div class="ls-menu right">
+        <button data-act="book-add">${I.plus} Blank lorebook</button>
+        <button data-act="open-books" data-new="1">${I.folder} From your library</button>
+      </div>` : ""}</span>`;
+    return `<div class="ls-cstripwrap"><div class="ls-cstrip" role="tablist" aria-label="Lorebooks in this project">${pills}</div>${add}</div>`;
+  }
   function loreTab(p) {
     const authors = lastAuthors();
+    const book = ab(p);
+    const bid = book.id;
+    const entries = book.entries;
+    const multi = p.lorebooks.length > 1;
     let html = `<div class="ls-toolbar">
-        <button class="ls-btn small" data-act="open-books" title="Load a lorebook from your library">${I.folder}<span class="ls-lbl">Load</span></button>
-        <label class="ls-check small" title="Attach this lorebook to every character you apply"><input type="checkbox" data-change="lore-link" ${p.lore.linkToCharacter ? "checked" : ""}> Attach</label>
-        <span class="ls-meta">${p.lore.entries.length} entr${p.lore.entries.length === 1 ? "y" : "ies"} · ~${fmtTok(p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0))}</span>
+        <button class="ls-btn small" data-act="open-books" title="Replace this book's entries with a lorebook from your library">${I.folder}<span class="ls-lbl">Load</span></button>
+        <label class="ls-check small" title="Attach this lorebook to every character you apply"><input type="checkbox" data-change="lore-link" data-book="${bid}" ${book.linkToCharacter ? "checked" : ""}> Attach</label>
+        <span class="ls-meta">${entries.length} entr${entries.length === 1 ? "y" : "ies"} · ~${fmtTok(entries.reduce((n, e) => n + estTokens(e.content), 0))}</span>
         <span class="ls-grow"></span>
         <button class="ls-btn small primary" data-act="open-apply">${I.apply}<span class="ls-lbl">Apply</span></button>
       </div>
+      ${bookStrip(p, book)}
       <div class="ls-doc">
-      <input class="ls-title" data-fkey="lorebook:name" data-target="lorebook:name" value="${esc(p.lore.name)}" placeholder="${esc(p.name + " lore")}">
+      <input class="ls-title" data-fkey="lorebook:${bid}:name" data-target="lorebook:${bid}:name" value="${esc(book.name)}" placeholder="${esc(bookDisplayName(p, { ...book, name: "" }))}">
       <div class="ls-byline">
-        ${p.lore.worldBookId ? `<span class="ls-meta">${I.link} Synced with a library lorebook</span>${S.armed === "detach" ? `<button class="ls-link danger" data-act="unlink-lorebook">Sure? Detach</button>` : `<button class="ls-link" data-act="arm" data-arm="detach">Detach</button>`}` : `<span class="ls-meta">${I.plus} A new lorebook is made when you apply</span>`}
+        ${book.worldBookId ? `<span class="ls-meta">${I.link} Synced with a library lorebook</span>${S.armed === "detach:" + bid ? `<button class="ls-link danger" data-act="unlink-lorebook" data-book="${bid}">Sure? Detach</button>` : `<button class="ls-link" data-act="arm" data-arm="detach:${bid}">Detach</button>`}` : `<span class="ls-meta">${I.plus} A new lorebook is made when you apply</span>`}
+        ${multi ? S.armed === "book:" + bid ? `<button class="ls-link danger" data-act="book-remove" data-book="${bid}">Sure? Remove this lorebook and its ${entries.length} entr${entries.length === 1 ? "y" : "ies"}</button>` : `<button class="ls-link danger" data-act="arm" data-arm="book:${bid}">${I.trash} Remove lorebook</button>` : ""}
       </div>`;
-    const props = p.proposals.filter((x) => x.target.startsWith("lore:"));
+    const props = p.proposals.filter((x) => x.target.startsWith("lore:") && entries.some((e) => e.id === x.target.split(":")[1]));
     if (props.length)
       html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> lore suggestion${props.length === 1 ? "" : "s"} waiting.</span><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="lore">Keep all</button></div>`;
-    if (!p.lore.entries.length)
+    if (!entries.length)
       html += `<div class="ls-callout">${I.book}<div>No entries yet. Entries load into the prompt when their keywords come up in chat, or always if you make them constant.</div></div>`;
-    p.lore.entries.forEach((e, i) => {
+    entries.forEach((e, i) => {
       const open = S.openEntries.has(e.id);
       const keys = splitKeys(e.keys);
       const hasProp = p.proposals.some((x) => x.target.startsWith(`lore:${e.id}:`));
@@ -2128,7 +2207,8 @@ function setup(ctx) {
             <span class="ls-sub">Template: ${esc(LORE_TEMPLATES.find((t) => t.id === e.template)?.label ?? "Blank")}${e.remoteId ? " · synced" : ""}</span>
             <span class="ls-grow"></span>
             <button class="ls-btn small ghost" data-act="entry-up" data-id="${e.id}" ${i === 0 ? "disabled" : ""}>${I.up}</button>
-            <button class="ls-btn small ghost" data-act="entry-down" data-id="${e.id}" ${i === p.lore.entries.length - 1 ? "disabled" : ""}>${I.down}</button>
+            <button class="ls-btn small ghost" data-act="entry-down" data-id="${e.id}" ${i === entries.length - 1 ? "disabled" : ""}>${I.down}</button>
+            ${multi ? `<select class="ls-select" style="max-width:130px" data-change="entry-book" data-id="${e.id}" title="Move to another lorebook"><option value="">Move to…</option>${p.lorebooks.filter((b) => b.id !== bid).map((b) => `<option value="${b.id}">${esc(bookDisplayName(p, b))}</option>`).join("")}</select>` : ""}
             ${armBtn("ent:" + e.id, `${I.trash} Delete`, "entry-remove", `data-id="${e.id}"`)}
           </div>
         </div>` : ""}
@@ -2181,9 +2261,18 @@ function setup(ctx) {
     const w = root.querySelector(".ls-doc")?.clientWidth || root.clientWidth || GW;
     return Math.min(2, Math.max(1, GW / Math.max(w, 200)));
   }
+  function graphView() {
+    const w = Math.max(220, (root.querySelector(".ls-doc")?.clientWidth || root.clientWidth || GW) - (S.expanded ? 48 : 24));
+    const h = S.relView.tall ? Math.max(320, Math.round((root.clientHeight || window.innerHeight) - 210)) : Math.round(Math.min(w * 0.72, 470));
+    const v = S.relView;
+    const vbW = (GW + 100) / v.z * Math.max(1, w / h / ((GW + 100) / (GH + 40)));
+    const vbH = vbW * h / w;
+    return { w, h, x: v.cx - vbW / 2, y: v.cy - vbH / 2, vbW, vbH };
+  }
   function relSvg(p) {
     const pos = autoLayout(p);
     const k = graphScale();
+    const gv = graphView();
     const nodeR = Math.round(26 * k);
     const lines = p.rel.links.map((l) => {
       const a = pos[l.from], b = pos[l.to];
@@ -2220,7 +2309,7 @@ function setup(ctx) {
         <text y="${nodeR + 16 * k}" text-anchor="middle" class="ls-gname" data-nm="${id}">${esc(short)}</text>
       </g>`;
     }).join("");
-    return `<svg class="ls-graph" viewBox="-50 -16 ${GW + 100} ${GH + 40}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Relationship map" style="--k:${k.toFixed(2)}">
+    return `<svg class="ls-graph" viewBox="${gv.x.toFixed(1)} ${gv.y.toFixed(1)} ${gv.vbW.toFixed(1)} ${gv.vbH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Relationship map" style="--k:${k.toFixed(2)};height:${gv.h}px">
       <defs>
         <marker id="ls-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ls-garrow"/></marker>
         <marker id="ls-arrow-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ls-garrow"/></marker>
@@ -2250,8 +2339,14 @@ function setup(ctx) {
       <div class="ls-byline"><span class="ls-meta">${p.cards.length} card${p.cards.length === 1 ? "" : "s"} · ${p.rel.nodes.length} other ${p.rel.nodes.length === 1 ? "person" : "people"} · ${p.rel.links.length} link${p.rel.links.length === 1 ? "" : "s"}</span></div>`;
     if (props.length)
       html += `<div class="ls-waiting"><span class="ls-doodlemark">${I.paw}</span><span class="ls-grow">Doodle has <b>${props.length}</b> suggestion${props.length === 1 ? "" : "s"} on the map.</span><button class="ls-btn small primary" data-act="proposal-keep-all" data-scope="rel">Keep all</button></div>`;
-    html += `<div class="ls-graphwrap">${relSvg(p)}
-      <p class="ls-gnote">${S.relSel ? `<b>${esc(nodeName(p, S.relSel))}</b> picked. Tap someone else to link them.` : "Tap two people to link them. Drag to move."}</p></div>`;
+    html += `<div class="ls-graphwrap${S.relView.tall ? " tall" : ""}">${relSvg(p)}
+      <div class="ls-gzoom">
+        <button class="ls-icon" data-act="g-zoom" data-d="1.25" title="Zoom in">${I.plus}</button>
+        <button class="ls-icon" data-act="g-zoom" data-d="0.8" title="Zoom out"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+        <button class="ls-icon" data-act="g-fit" title="Fit everyone in view">${I.graph}</button>
+        <button class="ls-icon" data-act="g-tall" title="${S.relView.tall ? "Smaller map" : "Bigger map"}">${S.relView.tall ? I.collapse : I.expand}</button>
+      </div>
+      <p class="ls-gnote">${S.relSel ? `<b>${esc(nodeName(p, S.relSel))}</b> picked. Tap someone else to link them.` : `Tap two people to link them. Drag people to move them, drag empty space to pan, ${window.matchMedia?.("(pointer: coarse)").matches ? "pinch" : "Ctrl+scroll"} or the buttons to zoom.`}</p></div>`;
     html += `<div class="ls-relbuild">
         <select class="ls-select" data-change="rel-from" aria-label="From">${opt(d.from)}</select>
         <button class="ls-icon" data-act="rel-swapdraft" title="Swap">${I.swap}</button>
@@ -2301,6 +2396,113 @@ ${ls.map((x) => "- " + x).join(`
     html += `</div>`;
     return html;
   }
+  function fitGraph(p) {
+    const pos = Object.values(autoLayout(p));
+    if (!pos.length) {
+      S.relView = { ...S.relView, z: 1, cx: GW / 2, cy: GH / 2 };
+      return;
+    }
+    const xs = pos.map((q) => q.x), ys = pos.map((q) => q.y);
+    const minX = Math.min(...xs) - 70, maxX = Math.max(...xs) + 70, minY = Math.min(...ys) - 60, maxY = Math.max(...ys) + 80;
+    S.relView = { ...S.relView, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, z: 1 };
+    const gv = graphView();
+    S.relView.z = Math.max(0.3, Math.min(3, Math.min(gv.vbW / (maxX - minX), gv.vbH / (maxY - minY))));
+  }
+  function redrawGraph(p) {
+    const old = root.querySelector("svg.ls-graph");
+    if (!old) {
+      render();
+      return;
+    }
+    const holder = document.createElement("div");
+    holder.innerHTML = relSvg(p);
+    old.replaceWith(holder.firstElementChild);
+  }
+  function zoomGraph(p, factor, clientX, clientY) {
+    const svg = root.querySelector("svg.ls-graph");
+    const v = S.relView;
+    const nz = Math.max(0.3, Math.min(4, v.z * factor));
+    if (svg && clientX !== undefined && clientY !== undefined) {
+      const r = svg.getBoundingClientRect();
+      const gv = graphView();
+      const ux = gv.x + (clientX - r.left) / r.width * gv.vbW;
+      const uy = gv.y + (clientY - r.top) / r.height * gv.vbH;
+      const f = v.z / nz;
+      v.cx = ux + (v.cx - ux) * f;
+      v.cy = uy + (v.cy - uy) * f;
+    }
+    v.z = nz;
+    redrawGraph(p);
+  }
+  root.addEventListener("wheel", (e) => {
+    const svg = e.target.closest?.("svg.ls-graph");
+    if (!svg || !S.project || !(e.ctrlKey || e.metaKey))
+      return;
+    e.preventDefault();
+    zoomGraph(S.project, Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
+  }, { passive: false });
+  const touches = new Map;
+  let pan = null;
+  let pinch = null;
+  root.addEventListener("pointerdown", (e) => {
+    const svg = e.target.closest?.("svg.ls-graph");
+    if (!svg || !S.project)
+      return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: S.relView.z };
+      drag = null;
+      pan = null;
+      return;
+    }
+    if (!e.target.closest("[data-node]") && !e.target.closest(".ls-gl")) {
+      pan = { sx: e.clientX, sy: e.clientY, cx: S.relView.cx, cy: S.relView.cy, moved: false };
+      svg.setPointerCapture?.(e.pointerId);
+    }
+  });
+  root.addEventListener("pointermove", (e) => {
+    if (!S.project)
+      return;
+    if (touches.has(e.pointerId))
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const target = Math.max(0.3, Math.min(4, pinch.z * d / Math.max(pinch.d, 1)));
+      zoomGraph(S.project, target / S.relView.z, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      return;
+    }
+    if (!pan)
+      return;
+    const svg = root.querySelector("svg.ls-graph");
+    if (!svg)
+      return;
+    const r = svg.getBoundingClientRect();
+    const gv = graphView();
+    const dx = (e.clientX - pan.sx) * gv.vbW / r.width, dy = (e.clientY - pan.sy) * gv.vbH / r.height;
+    if (!pan.moved && Math.hypot(e.clientX - pan.sx, e.clientY - pan.sy) < 4)
+      return;
+    pan.moved = true;
+    S.relView.cx = pan.cx - dx;
+    S.relView.cy = pan.cy - dy;
+    redrawGraph(S.project);
+  });
+  const endPointer = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2)
+      pinch = null;
+    if (pan) {
+      const tap = !pan.moved;
+      pan = null;
+      if (tap && S.relSel) {
+        S.relSel = null;
+        render();
+      }
+    }
+  };
+  root.addEventListener("pointerup", endPointer);
+  root.addEventListener("pointercancel", endPointer);
   let drag = null;
   root.addEventListener("pointerdown", (e) => {
     const g = e.target.closest?.("[data-node]");
@@ -2315,14 +2517,16 @@ ${ls.map((x) => "- " + x).join(`
   root.addEventListener("pointermove", (e) => {
     if (!drag || !S.project)
       return;
-    const r = drag.svg.getBoundingClientRect();
-    const scale = Math.max(GW / r.width, GH / r.height);
-    const dx = (e.clientX - drag.sx) * scale, dy = (e.clientY - drag.sy) * scale;
-    if (!drag.moved && Math.hypot(dx, dy) < 5)
+    if (pinch)
       return;
+    const r = drag.svg.getBoundingClientRect();
+    const scale = graphView().vbW / r.width;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5)
+      return;
+    const dx = (e.clientX - drag.sx) * scale, dy = (e.clientY - drag.sy) * scale;
     drag.moved = true;
-    const x = Math.round(Math.min(GW - 30, Math.max(30, drag.ox + dx)));
-    const y = Math.round(Math.min(GH - 40, Math.max(30, drag.oy + dy)));
+    const x = Math.round(Math.min(GW + 600, Math.max(-600, drag.ox + dx)));
+    const y = Math.round(Math.min(GH + 500, Math.max(-500, drag.oy + dy)));
     const p = S.project;
     p.rel.pos = { ...autoLayout(p), [drag.id]: { x, y } };
     const wrap = drag.svg.parentElement;
@@ -2376,7 +2580,8 @@ ${ls.map((x) => "- " + x).join(`
     const cid = card.id;
     const blocks = COMPILED_LABELS.filter(([k]) => k !== "name").map(([k, label]) => ({ k, label, text: compiledValue(c, k) })).filter((b) => b.text.trim());
     const total = blocks.reduce((n, b) => n + estTokens(b.text), 0);
-    const loreTok = p.lore.entries.reduce((n, e) => n + estTokens(e.content), 0);
+    const loreAll = allEntries(p);
+    const loreTok = loreAll.reduce((n, e) => n + estTokens(e.content), 0);
     const relLore = p.rel.output === "lore" && p.rel.links.length ? relText(p) : "";
     let html = `<div class="ls-toolbar">
         <button class="ls-btn small" data-act="copy-all">${I.copy}<span class="ls-lbl">Copy</span></button>
@@ -2396,7 +2601,7 @@ ${ls.map((x) => "- " + x).join(`
       html += `<div class="ls-callout warn">${I.paw}<div>${p.proposals.length} suggestion${p.proposals.length === 1 ? " is" : "s are"} not kept yet. This page shows the text as it is now.</div></div>`;
     const openC = p.comments.filter((x) => !x.resolved && x.target.startsWith("out:"));
     if (blocks.length)
-      html += `<div class="ls-outline">${blocks.map((b) => `<button class="ls-pill" data-act="jump" data-id="out-${b.k}">${esc(b.label)}</button>`).join("")}${p.lore.entries.length || relLore ? `<button class="ls-pill" data-act="jump" data-id="out-lore">Lorebook</button>` : ""}</div>`;
+      html += `<div class="ls-outline">${blocks.map((b) => `<button class="ls-pill" data-act="jump" data-id="out-${b.k}">${esc(b.label)}</button>`).join("")}${loreAll.length || relLore ? `<button class="ls-pill" data-act="jump" data-id="out-lore">${p.lorebooks.length > 1 ? "Lorebooks" : "Lorebook"}</button>` : ""}</div>`;
     else
       html += `<p class="ls-empty">Nothing written yet. The finished card appears here as you fill in the Sheet.</p>`;
     for (const b of blocks) {
@@ -2409,14 +2614,23 @@ ${ls.map((x) => "- " + x).join(`
         ${commentsFor(p, target)}
       </div>`;
     }
-    if (p.lore.entries.length || relLore) {
-      html += `<div class="ls-oblock" id="out-lore"><h2>Lorebook${p.lore.name ? `: ${esc(p.lore.name)}` : ""} <span class="ls-tok">~${fmtTok(loreTok + estTokens(relLore))}</span><span class="ls-grow"></span><button class="ls-icon" data-act="comment" data-for="out:lore" title="Comment">${I.comment}</button></h2>
-        ${p.cards.length > 1 ? `<p class="ls-sub" style="margin:0 0 8px">Shared by all ${p.cards.length} cards.</p>` : ""}
-        ${relLore ? `<div class="ls-card"><h4>Relationships <span class="ls-status const">Always</span></h4><div style="white-space:pre-wrap;font-size:13px">${esc(relLore)}</div></div>` : ""}
-        ${p.lore.entries.map((e) => `<div class="ls-card"><h4>${esc(e.title || "Untitled entry")} <span class="ls-status${e.constant ? " const" : ""}">${e.disabled ? "Off" : e.constant ? "Always" : "Keywords"}</span></h4>
+    if (loreAll.length || relLore) {
+      const entryCard = (e) => `<div class="ls-card"><h4>${esc(e.title || "Untitled entry")} <span class="ls-status${e.constant ? " const" : ""}">${e.disabled ? "Off" : e.constant ? "Always" : "Keywords"}</span></h4>
           ${splitKeys(e.keys).length ? `<div class="ls-ekeys" style="padding:0 0 6px;margin:0">${splitKeys(e.keys).map((k) => `<span class="ls-key">${esc(k)}</span>`).join("")}</div>` : ""}
-          <div style="white-space:pre-wrap;font-size:13px">${esc(e.content) || '<span class="ls-empty">Empty</span>'}</div></div>`).join("")}
-        ${commentsFor(p, "out:lore")}</div>`;
+          <div style="white-space:pre-wrap;font-size:13px">${esc(e.content) || '<span class="ls-empty">Empty</span>'}</div></div>`;
+      html += `<div id="out-lore">`;
+      p.lorebooks.forEach((lb, i) => {
+        const rel = i === 0 ? relLore : "";
+        if (!lb.entries.length && !rel)
+          return;
+        const tok = lb.entries.reduce((n, e) => n + estTokens(e.content), 0) + estTokens(rel);
+        html += `<div class="ls-oblock"><h2>Lorebook: ${esc(bookDisplayName(p, lb))} <span class="ls-tok">~${fmtTok(tok)}</span><span class="ls-grow"></span>${i === 0 ? `<button class="ls-icon" data-act="comment" data-for="out:lore" title="Comment">${I.comment}</button>` : ""}</h2>
+          <p class="ls-sub" style="margin:0 0 8px">${lb.linkToCharacter ? p.cards.length > 1 ? `Attached to all ${p.cards.length} cards.` : "Attached to the character." : "Not attached to the characters."}</p>
+          ${rel ? `<div class="ls-card"><h4>Relationships <span class="ls-status const">Always</span></h4><div style="white-space:pre-wrap;font-size:13px">${esc(rel)}</div></div>` : ""}
+          ${lb.entries.map(entryCard).join("")}
+          ${i === 0 ? commentsFor(p, "out:lore") : ""}</div>`;
+      });
+      html += `</div>`;
     }
     if (openC.length === 0 && blocks.length)
       html += `<p class="ls-sub">Tip: select text in any block and press the comment button to quote it. Doodle reads open comments and can reply or fix them.</p>`;
@@ -2573,7 +2787,8 @@ ${x.body}`).join(`
           <button class="ls-icon" data-act="attach" title="Attach files or images">${I.clip}</button>
           ${sendBtn()}
         </div>
-        <div class="ls-chint">${contextRing()}<span class="ls-grow">${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ""}` : ""}</span><span>${esc(sendHint())}</span></div>
+        ${planning() ? `<div class="ls-planbar">${I.edit}<span class="ls-grow"><b>Planning</b>: Doodle talks it through and writes a plan. Nothing in the project changes.</span></div>` : ""}
+        <div class="ls-chint">${contextRing()}<button class="ls-plantog${planning() ? " on" : ""}" data-act="plan-toggle" title="${planning() ? "Switch back to building" : "Plan first: Doodle can read but not change anything"}">${planning() ? "Planning on" : "Plan"}</button><span class="ls-grow">${s ? `${fmtTok(s.tokensSpent)} tokens used${S.settings?.spendCapTokens ? ` of ${fmtTok(S.settings.spendCapTokens)}` : ""}` : ""}</span><span>${esc(sendHint())}</span></div>
       </div></div>
     </div>`;
   }
@@ -2619,7 +2834,7 @@ ${x.body}`).join(`
         <div class="ls-msg-editbar"><button class="ls-btn small ghost" data-act="msg-edit-cancel">Cancel</button><button class="ls-btn small primary" data-act="msg-edit-save">Save and resend</button></div>
       </div>`;
     }
-    return `<div class="ls-msg user">
+    return `<div class="ls-msg user" data-mid="${m.id}">
       ${m.text ? `<div class="ls-bubble">${esc(m.text)}</div>` : ""}${attChips(m)}
       <div class="ls-msg-foot"><span class="ls-msg-meta">${clockTime(m.ts)}</span>${msgActions(m)}</div>
     </div>`;
@@ -2662,15 +2877,16 @@ ${x.body}`).join(`
       </div></div>`;
     }
     const usage = m.usage && (m.usage.prompt || m.usage.completion) ? ` · ${fmtTok(m.usage.prompt)} in / ${fmtTok(m.usage.completion)} out` : "";
-    const reasonOpen = S.openReasoning.has(m.id) || live && !m.text;
-    return `<div class="ls-msg doodle">
+    const reasonOpen = S.openReasoning.has(m.id) || live && !m.text && !S.closedReasoning.has(m.id);
+    return `<div class="ls-msg doodle" data-mid="${m.id}">
       <div class="ls-msg-meta"><b>Doodle</b> · ${clockTime(m.ts)}${usage}</div>
-      ${m.reasoning ? `<div class="ls-reasoning"><button class="ls-reasoning-toggle" data-act="reason-toggle" data-id="${m.id}"><span class="ls-caret${reasonOpen ? " open" : ""}">${I.down}</span>Thinking</button>${reasonOpen ? `<div class="ls-reasoning-body">${esc(m.reasoning)}</div>` : ""}</div>` : ""}
+      ${m.reasoning ? `<div class="ls-reasoning"><button class="ls-reasoning-toggle" data-act="reason-toggle" data-id="${m.id}"><span class="ls-caret${reasonOpen ? " open" : ""}">${I.down}</span>Thinking</button>${reasonOpen ? `<div class="ls-reasoning-body" data-rb="${m.id}">${esc(m.reasoning)}</div>` : ""}</div>` : ""}
       ${m.text ? `<div class="ls-dtext">${md(m.text)}</div>` : ""}
       ${toolCard(m)}
       ${askHtml}
       ${live && !(ask && !ask.answers) ? `<div class="ls-thinking"><span class="ls-thinking-word">${m.text || m.tools.length ? "Doodle is working" : "Doodle is thinking"}</span><span class="ls-thinking-dots"><span>.</span><span>.</span><span>.</span></span></div>` : ""}
       ${m.error ? `<div class="ls-err">${esc(m.error)}</div>` : ""}
+      ${!live && last && m.planned && S.session?.mode === "plan" && m.text ? `<div class="ls-buildit"><button class="ls-btn small primary" data-act="build-plan">${I.check} Build it</button><span class="ls-sub">Switches off planning and has Doodle carry out this plan.</span></div>` : ""}
       ${!live ? `<div class="ls-msg-foot">${msgActions(m)}</div>` : ""}
     </div>`;
   }
@@ -2737,7 +2953,8 @@ ${x.body}`).join(`
     }).join("")}</div>${o.total > o.results.length ? `<p class="ls-sub">Showing ${o.results.length} of ${o.total}. Search to narrow it down.</p>` : ""}`}`;
   }
   function booksOverlay(o) {
-    return `<p class="ls-sub" style="margin-top:0">Loading replaces this project's lore entries with the lorebook's. Apply then updates that lorebook. You can undo it from History.</p>
+    const cur = S.project ? bookDisplayName(S.project, ab(S.project)) : "this lorebook";
+    return `<p class="ls-sub" style="margin-top:0">${o.asNew ? "The lorebook is added to this project as a new book." : `Loading replaces the entries in <b>${esc(cur)}</b> with the library lorebook's.`} Apply then updates that lorebook in your library. You can undo it from History.</p>
       ${o.results === null ? '<p class="ls-empty">Loading…</p>' : !o.results.length ? '<p class="ls-empty">No lorebooks in your library.</p>' : `<div class="ls-list">${o.results.map((b) => `<button class="ls-litem" data-act="pick-book" data-id="${b.id}">${I.book}<span class="ls-lmain"><span class="ls-lname">${esc(b.name)}</span><span class="ls-sub">${timeAgo(b.updated_at)}</span></span></button>`).join("")}</div>`}`;
   }
   function pinOverlay(o) {
@@ -2788,17 +3005,18 @@ ${x.body}`).join(`
       }
       html += `</div>`;
     }
-    if (pv.lore.entries.length || pv.lore.remoteOnly.length) {
+    for (const bk of pv.books ?? []) {
       const counts = { create: 0, update: 0, same: 0 };
-      for (const e of pv.lore.entries)
+      for (const e of bk.entries)
         counts[e.action]++;
       const n = pv.cards.length;
-      html += `<div class="ls-set"><h3>Lorebook</h3>
-        <label class="ls-check"><input type="checkbox" data-change="apply-lore" ${o.lore ? "checked" : ""}> ${pv.lore.book ? `Update <b>${esc(pv.lore.book.name)}</b>` : `Create <b>${esc(pv.lore.bookName)}</b>`}${pv.lore.link ? ` and attach it to ${n > 1 ? "each applied character" : "the character"}` : ""}</label>
+      const on = o.books.has(bk.bookId);
+      html += `<div class="ls-set${on ? "" : " off"}"><h3>Lorebook: ${esc(bk.bookName)}</h3>
+        <label class="ls-check"><input type="checkbox" data-change="apply-book" data-book="${bk.bookId}" ${on ? "checked" : ""}> ${bk.book ? `Update <b>${esc(bk.book.name)}</b>` : `Create <b>${esc(bk.bookName)}</b>`}${bk.link ? ` and attach it to ${n > 1 ? "each applied character" : "the character"}` : ""}</label>
         <p class="ls-sub">${counts.create} new · ${counts.update} changed · ${counts.same} unchanged</p>
-        <div class="ls-list">${pv.lore.entries.filter((e) => e.action !== "same").map((e) => `<div class="ls-row"><span class="ls-tag ${e.action === "create" ? "new" : "chg"}">${e.action === "create" ? "new" : "changed"}</span>${esc(e.title)}</div>`).join("")}</div>
-        ${pv.lore.remoteOnly.length ? `<p class="ls-sub" style="margin-top:10px">These entries are in the library lorebook but not in this project. Tick any you want deleted:</p>
-          ${pv.lore.remoteOnly.map((e) => `<label class="ls-check"><input type="checkbox" data-change="apply-delremote" data-id="${e.id}" ${o.deleteRemote.has(e.id) ? "checked" : ""}> ${esc(e.title)}</label>`).join("")}` : ""}
+        <div class="ls-list">${bk.entries.filter((e) => e.action !== "same").map((e) => `<div class="ls-row"><span class="ls-tag ${e.action === "create" ? "new" : "chg"}">${e.action === "create" ? "new" : "changed"}</span>${esc(e.title)}</div>`).join("")}</div>
+        ${bk.remoteOnly.length ? `<p class="ls-sub" style="margin-top:10px">These entries are in the library lorebook but not in this project. Tick any you want deleted:</p>
+          ${bk.remoteOnly.map((e) => `<label class="ls-check"><input type="checkbox" data-change="apply-delremote" data-id="${e.id}" ${o.deleteRemote.has(e.id) ? "checked" : ""}> ${esc(e.title)}</label>`).join("")}` : ""}
       </div>`;
     }
     return html;
@@ -2898,7 +3116,7 @@ ${x.body}`).join(`
     return `${p.cards.length > 1 ? `<p class="ls-sub" style="margin-top:0">Card files are for <b>${esc(cardDisplayName(c))}</b>. Switch cards on the Sheet to export another one. The text file has every card.</p>` : ""}<div class="ls-list">
       <button class="ls-litem" data-act="export" data-kind="card_json">${I.download}<span class="ls-lmain"><span class="ls-lname">Character card (.json)</span><span class="ls-sub">Card V2 with the lorebook embedded. Imports into Lumiverse, SillyTavern and most frontends.</span></span></button>
       <button class="ls-litem" data-act="export" data-kind="card_png" ${c.avatar ? "" : "disabled"}>${I.image}<span class="ls-lmain"><span class="ls-lname">Character card (.png)</span><span class="ls-sub">${c.avatar ? "Your avatar with the card data inside." : "Needs a PNG avatar. Add one on the Sheet."}</span></span></button>
-      <button class="ls-litem" data-act="export" data-kind="lore_json" ${p.lore.entries.length ? "" : "disabled"}>${I.book}<span class="ls-lmain"><span class="ls-lname">Lorebook (.json)</span><span class="ls-sub">World Info format, on its own.</span></span></button>
+      ${p.lorebooks.map((b) => `<button class="ls-litem" data-act="export" data-kind="lore_json" data-book="${b.id}" ${b.entries.length || b === p.lorebooks[0] && p.rel.output === "lore" && p.rel.links.length ? "" : "disabled"}>${I.book}<span class="ls-lmain"><span class="ls-lname">${p.lorebooks.length > 1 ? `${esc(bookDisplayName(p, b))} (.json)` : "Lorebook (.json)"}</span><span class="ls-sub">World Info format, on its own.</span></span></button>`).join("")}
       <button class="ls-litem" data-act="export" data-kind="md">${I.sheet}<span class="ls-lmain"><span class="ls-lname">Readable text (.md)</span><span class="ls-sub">Everything as one document, for sharing or backup.</span></span></button>
     </div>`;
   }
@@ -2967,6 +3185,7 @@ ${x.body}`).join(`
     const est = estTokens(sess.summary || "") + live.reduce((n, m) => n + estTokens(m.text) + m.attachments.reduce((k, a) => k + (a.kind === "text" ? estTokens(a.text ?? "") : 1200), 0), 0);
     return Math.max(0, Math.min(1, Math.max(last?.usage?.prompt ?? 0, est) / ctxSize));
   }
+  const planning = () => S.session ? S.session.mode === "plan" : S.planNext;
   function contextRing() {
     const sess = S.session;
     const used = contextUse();
@@ -3007,9 +3226,10 @@ ${x.body}`).join(`
     if (!text && !S.composer.files.length)
       return;
     flushEdits();
-    send({ type: "doodle_send", projectId: p.id, sessionId: S.session?.id ?? null, text, attachments: S.composer.files.map((f) => ({ name: f.name, mime: f.mime, data: f.data })) });
+    send({ type: "doodle_send", projectId: p.id, sessionId: S.session?.id ?? null, mode: !S.session && S.planNext ? "plan" : null, text, attachments: S.composer.files.map((f) => ({ name: f.name, mime: f.mime, data: f.data })) });
     S.composer = { text: "", files: [] };
     S.running = true;
+    stick = true;
     render();
   }
   function startRename(kind, id) {
@@ -3159,9 +3379,16 @@ ${x.body}`).join(`
         S.menu = S.menu === t.dataset.menu ? null : t.dataset.menu ?? null;
         render();
         return;
-      case "tab":
+      case "tab": {
+        const was = S.tab;
+        if (t.dataset.tab === "rel" && was !== "rel" && S.project) {
+          S.tab = "rel";
+          render();
+          fitGraph(S.project);
+        }
         setTab(t.dataset.tab);
         return;
+      }
       case "toggle-expand":
         setExpanded(!S.expanded);
         return;
@@ -3487,18 +3714,34 @@ ${x.body}`).join(`
         const pos = autoLayout(p, true);
         p.rel.pos = pos;
         op({ kind: "rel_positions", pos });
+        fitGraph(p);
         render();
         return;
       }
+      case "g-zoom":
+        zoomGraph(p, Number(t.dataset.d) || 1);
+        return;
+      case "g-fit":
+        fitGraph(p);
+        redrawGraph(p);
+        return;
+      case "g-tall":
+        S.relView.tall = !S.relView.tall;
+        fitGraph(p);
+        render();
+        if (S.relView.tall)
+          root.querySelector(".ls-graphwrap")?.scrollIntoView({ block: "start" });
+        return;
       case "rel-ask":
         toDoodle("Look at the relationship map and ask me about the connections that are missing or vague.");
         return;
       case "unlink-lorebook":
         S.armed = null;
-        op({ kind: "unlink_lorebook" });
+        op({ kind: "unlink_lorebook", bookId: t.dataset.book ?? ab(p).id });
         return;
       case "open-books": {
-        const o = { kind: "books", results: null };
+        S.menu = null;
+        const o = { kind: "books", results: null, asNew: !!t.dataset.new };
         S.overlay = o;
         render();
         const res = await request("list_world_books");
@@ -3508,11 +3751,13 @@ ${x.body}`).join(`
         }
         return;
       }
-      case "pick-book":
-        op({ kind: "load_world_book", worldBookId: id });
+      case "pick-book": {
+        const o = S.overlay;
+        op({ kind: "load_world_book", worldBookId: id, bookId: ab(p).id, asNewBook: o?.kind === "books" && o.asNew });
         S.overlay = null;
         render();
         return;
+      }
       case "desc-mode":
         op({ kind: "description_mode", mode: t.dataset.mode, cardId: t.dataset.card ?? ac(p).id });
         return;
@@ -3551,14 +3796,31 @@ ${x.body}`).join(`
       case "entry-add":
         S.menu = null;
         pendingOpenEntry = true;
-        op({ kind: "add_entry", template: t.dataset.template, title: "" });
+        op({ kind: "add_entry", template: t.dataset.template, title: "", bookId: ab(p).id });
         return;
       case "entry-up":
-        op({ kind: "move_entry", id, to: p.lore.entries.findIndex((x) => x.id === id) - 1 });
+      case "entry-down": {
+        const hit = findEntry(p, id);
+        if (hit)
+          op({ kind: "move_entry", id, to: hit[0].entries.indexOf(hit[1]) + (act === "entry-up" ? -1 : 1) });
         return;
-      case "entry-down":
-        op({ kind: "move_entry", id, to: p.lore.entries.findIndex((x) => x.id === id) + 1 });
+      }
+      case "book-pick":
+        S.activeBookId = id;
+        S.menu = null;
+        render();
         return;
+      case "book-add":
+        S.menu = null;
+        op({ kind: "add_book", name: "" });
+        return;
+      case "book-remove": {
+        S.armed = null;
+        const i = p.lorebooks.findIndex((b) => b.id === t.dataset.book);
+        S.activeBookId = (p.lorebooks[i + 1] ?? p.lorebooks[i - 1])?.id ?? null;
+        op({ kind: "remove_book", bookId: t.dataset.book });
+        return;
+      }
       case "entry-remove":
         S.armed = null;
         op({ kind: "remove_entry", id });
@@ -3657,11 +3919,11 @@ ${compiledValue(c, k)}`).join(`
         render();
         return;
       case "export":
-        send({ type: "export", projectId: p.id, cardId: t.dataset.card ?? ac(p).id, kind: t.dataset.kind });
+        send({ type: "export", projectId: p.id, cardId: t.dataset.card ?? ac(p).id, bookId: t.dataset.book ?? null, kind: t.dataset.kind });
         return;
       case "open-apply":
         flushEdits();
-        S.overlay = { kind: "apply", preview: null, busy: false, cards: new Map, lore: true, deleteRemote: new Set, note: "" };
+        S.overlay = { kind: "apply", preview: null, busy: false, cards: new Map, books: new Set, deleteRemote: new Set, note: "" };
         render();
         setTimeout(() => send({ type: "apply_preview", projectId: p.id }), 80);
         return;
@@ -3672,7 +3934,7 @@ ${compiledValue(c, k)}`).join(`
         o.busy = true;
         render();
         const cards = [...o.cards].filter(([, c]) => c.on).map(([cardId, c]) => ({ cardId, fields: [...c.fields], avatar: c.avatar }));
-        send({ type: "apply_commit", projectId: p.id, cards, lore: o.lore, deleteRemote: [...o.deleteRemote] });
+        send({ type: "apply_commit", projectId: p.id, cards, books: [...o.books], deleteRemote: [...o.deleteRemote] });
         return;
       }
       case "hfilter":
@@ -3865,13 +4127,18 @@ ${compiledValue(c, k)}`).join(`
           S.openTools.add(id);
         renderThreadOnly();
         return;
-      case "reason-toggle":
-        if (S.openReasoning.has(id))
+      case "reason-toggle": {
+        const body = root.querySelector(`[data-rb="${CSS.escape(id)}"]`);
+        if (body) {
           S.openReasoning.delete(id);
-        else
+          S.closedReasoning.add(id);
+        } else {
           S.openReasoning.add(id);
+          S.closedReasoning.delete(id);
+        }
         renderThreadOnly();
         return;
+      }
       case "copy-msg": {
         const m = S.session?.messages.find((x) => x.id === id);
         if (m)
@@ -3900,6 +4167,31 @@ ${compiledValue(c, k)}`).join(`
         S.editingMsg = null;
         render();
         return;
+      case "plan-toggle": {
+        if (S.running) {
+          toast("Wait for Doodle to finish first.", true);
+          return;
+        }
+        if (!S.session) {
+          S.planNext = !S.planNext;
+          render();
+          return;
+        }
+        const next = S.session.mode === "plan" ? "build" : "plan";
+        S.session.mode = next;
+        send({ type: "session_mode", id: S.session.id, mode: next });
+        render();
+        return;
+      }
+      case "build-plan": {
+        if (!S.session || S.running)
+          return;
+        S.session.mode = "build";
+        send({ type: "session_mode", id: S.session.id, mode: "build" });
+        S.composer.text = "Go ahead and build the plan.";
+        doSend();
+        return;
+      }
       case "msg-edit-save":
         saveMsgEdit();
         return;
@@ -3940,6 +4232,13 @@ ${compiledValue(c, k)}`).join(`
       const el = root.querySelector(`[data-nm="${CSS.escape(nn[1])}"]`);
       if (el)
         el.textContent = value.length > 16 ? value.slice(0, 15) + "…" : value;
+    }
+    if (/^lorebook:[^:]+:name$/.test(target)) {
+      const pill = root.querySelector(`.ls-cpill.on .ls-cpill-name`);
+      if (pill && S.project) {
+        const b = ab(S.project);
+        pill.textContent = bookDisplayName(S.project, b);
+      }
     }
     if (/^card:[^:]+:name$/.test(target)) {
       const pill = root.querySelector(`.ls-cpill.on .ls-cpill-name`);
@@ -4016,7 +4315,11 @@ ${compiledValue(c, k)}`).join(`
         render();
         return;
       case "lore-link":
-        op({ kind: "lore_opt", key: "linkToCharacter", value: el.checked });
+        op({ kind: "lore_opt", key: "linkToCharacter", value: el.checked, bookId: el.dataset.book ?? null });
+        return;
+      case "entry-book":
+        if (el.value)
+          op({ kind: "entry_to_book", id: el.dataset.id, bookId: el.value });
         return;
       case "entry-opt": {
         const v = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked : Number(el.value);
@@ -4062,9 +4365,12 @@ ${compiledValue(c, k)}`).join(`
           }
         }
         return;
-      case "apply-lore":
-        if (o?.kind === "apply")
-          o.lore = el.checked;
+      case "apply-book":
+        if (o?.kind === "apply") {
+          const k = el.dataset.book;
+          el.checked ? o.books.add(k) : o.books.delete(k);
+          render();
+        }
         return;
       case "apply-avatar":
         if (o?.kind === "apply") {
@@ -4250,8 +4556,8 @@ ${compiledValue(c, k)}`).join(`
         for (const id of [...S.editingProposal.keys()])
           if (!incoming.proposals.some((x) => x.id === id))
             S.editingProposal.delete(id);
-        if (pendingOpenEntry && S.project && incoming.lore.entries.length > S.project.lore.entries.length) {
-          const added = incoming.lore.entries.find((e) => !S.project.lore.entries.some((x) => x.id === e.id));
+        if (pendingOpenEntry && S.project && allEntries(incoming).length > allEntries(S.project).length) {
+          const added = allEntries(incoming).find((e) => !findEntry(S.project, e.id));
           if (added)
             S.openEntries.add(added.id);
           pendingOpenEntry = false;
@@ -4325,6 +4631,14 @@ ${compiledValue(c, k)}`).join(`
         S.approvals = S.approvals.filter((a) => a.id !== msg.id);
         render();
         return;
+      case "focus_book":
+        if (S.project?.id === msg.projectId) {
+          S.activeBookId = msg.bookId;
+          if (S.tab !== "doodle")
+            S.tab = "lore";
+          render();
+        }
+        return;
       case "focus_card":
         if (S.project && S.project.id === msg.projectId && cardById(S.project, msg.cardId)) {
           S.activeCardId = msg.cardId;
@@ -4338,7 +4652,7 @@ ${compiledValue(c, k)}`).join(`
       case "open_apply":
         if (S.project?.id !== msg.projectId)
           return;
-        S.overlay = { kind: "apply", preview: null, busy: false, cards: new Map, lore: true, deleteRemote: new Set, note: msg.note || "" };
+        S.overlay = { kind: "apply", preview: null, busy: false, cards: new Map, books: new Set, deleteRemote: new Set, note: msg.note || "" };
         render();
         send({ type: "apply_preview", projectId: msg.projectId });
         return;
@@ -4352,7 +4666,7 @@ ${compiledValue(c, k)}`).join(`
           fields: new Set(c.fields.filter((f) => f.changed && !f.clears).map((f) => f.key)),
           avatar: c.avatar
         }]));
-        o.lore = msg.preview.lore.entries.length > 0;
+        o.books = new Set((msg.preview.books ?? []).filter((b) => b.entries.length).map((b) => b.bookId));
         render();
         return;
       }

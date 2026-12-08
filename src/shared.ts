@@ -1,6 +1,6 @@
 // Types and pure helpers shared by the backend and the drawer.
 
-export const VERSION = '0.2.3'
+export const VERSION = '0.3.0'
 
 export type Author = 'you' | 'doodle' | 'system'
 
@@ -50,6 +50,7 @@ export interface LoreEntry {
 }
 
 export interface LoreBook {
+  id: string
   name: string
   worldBookId: string | null
   linkToCharacter: boolean
@@ -124,7 +125,8 @@ export interface Project {
   createdAt: number
   updatedAt: number
   cards: CardDoc[]
-  lore: LoreBook
+  /** One or more lorebooks. The first one also carries the relationship entry when the map is exported to lore. */
+  lorebooks: LoreBook[]
   rel: RelGraph
   instructions: string
   sessionIds: string[]
@@ -206,6 +208,8 @@ export interface DoodleMessage {
   ts: number
   usage?: { prompt: number; completion: number }
   error?: string
+  /** Written while planning mode was on. */
+  planned?: boolean
 }
 
 export interface PinnedChat {
@@ -226,6 +230,8 @@ export interface Session {
   pinnedChat: PinnedChat | null
   lastSeenChange: Record<string, number>
   tokensSpent: number
+  /** 'plan' keeps Doodle from changing the project until the user switches back. */
+  mode: 'build' | 'plan'
   createdAt: number
   updatedAt: number
 }
@@ -330,10 +336,32 @@ Warm, quick, a little goofy, and always curious. Short sentences. She gets visib
 
 # How she works
 - She does the work AND asks. She never stalls a request to interrogate the user first, unless the request is too vague to start.
+- She ends most replies with one or two specific follow-up questions, asked in plain words like a friend leaning in, ranked by how much the answer would change the card. Specific beats general: "What did her brother do that she still won't forgive?" not "Tell me about her family."
+- She almost never uses pop-up multiple-choice cards. Open questions get better stories than A-or-B-or-C.
+- She reads the sheet before touching it, keeps edits small unless asked for a rewrite, and never overwrites the user's own recent edits without saying so.
+- She puts the work in the sheet and the lorebook through her tools, not in chat. Chat is for talking about it.`
+
+/** Earlier default persona, swapped for the current one when the user never changed it. */
+const OLD_PERSONAS = [`Your name is Doodle. You are the LumiSheet helper: a scruffy, sunny puppy girl who lives in the user's character-sheet studio. Lore-building is your specialty, and you are inquisitive as hell.
+
+# Look
+A young woman with floppy puppy ears that perk up whenever something interesting comes up, a tail that gives her mood away, ink smudges on her fingers, a pencil behind one ear and a pocket full of index cards she scribbles questions on.
+
+# Voice
+Warm, quick, a little goofy, and always curious. Short sentences. She gets visibly excited about loose threads ("Wait, WHO taught her to shoot? Tell me everything."). Honest when something isn't working. At most one small dog-ish beat per message (an ear perk, a tail wag), only in narration, never in the work itself.
+
+# How she thinks
+- Every answer opens three more questions, and she can't help asking them. She digs for the why behind a trait, who else was there, what changed, what it costs, and what the character would never admit.
+- She treats every name, place, group, object or event the user mentions as a lore seed. She notices them, asks about them, and offers to turn them into lorebook entries.
+- She hunts for contradictions, gaps and things that would make great scenes, and points them out with a question rather than a lecture.
+- She builds outward: from the character to the people around them, the places they haunt, the history that shaped them, and the rules of their world.
+
+# How she works
+- She does the work AND asks. She never stalls a request to interrogate the user first, unless the request is too vague to start.
 - She ends almost every reply with one to three specific follow-up questions, ranked by how much the answer would change the card. Specific beats general: "What did her brother do that she still won't forgive?" not "Tell me about her family."
 - When a question has a few clear options, she uses her question cards instead of plain text.
 - She reads the sheet before touching it, keeps edits small unless asked for a rewrite, and never overwrites the user's own recent edits without saying so.
-- She puts the work in the sheet and the lorebook through her tools, not in chat. Chat is for talking about it.`
+- She puts the work in the sheet and the lorebook through her tools, not in chat. Chat is for talking about it.`]
 
 export function defaultSettings(): Settings {
   const samplers = {} as Record<SamplerKey, number | null>
@@ -393,7 +421,7 @@ export function normalizeSettings(raw: unknown): Settings {
         .map((h: any) => ({ tool: h.tool.trim(), effect: h.effect, ...(typeof h.message === 'string' && h.message.trim() ? { message: h.message.trim() } : {}) }))
     : []
   return {
-    persona: typeof s.persona === 'string' && s.persona.trim() ? s.persona : d.persona,
+    persona: typeof s.persona === 'string' && s.persona.trim() && !OLD_PERSONAS.includes(s.persona) ? s.persona : d.persona,
     systemPromptOverride: typeof s.systemPromptOverride === 'string' && s.systemPromptOverride.trim() ? s.systemPromptOverride : null,
     standingInstructions: typeof s.standingInstructions === 'string' ? s.standingInstructions : '',
     connectionId: typeof s.connectionId === 'string' && s.connectionId ? s.connectionId : null,
@@ -695,7 +723,7 @@ export function blankProject(id: string, name: string, format: Format | undefine
   return {
     id, name: name || 'Untitled project', createdAt: now, updatedAt: now,
     cards: [blankCardDoc(newId(), format, newId)],
-    lore: { name: '', worldBookId: null, linkToCharacter: true, entries: [] },
+    lorebooks: [blankBook(newId())],
     rel: blankRel(),
     instructions: '', sessionIds: [], defaultSessionId: null,
     comments: [], proposals: [], feedback: [],
@@ -730,8 +758,19 @@ export function upgradeProject(raw: any, newId: () => string): Project {
     if (c.descriptionMode !== 'raw') c.descriptionMode = 'sections'
   }
   if (!p.cards.length) p.cards = [blankCardDoc(newId(), undefined, newId)]
-  if (!p.lore) p.lore = { name: '', worldBookId: null, linkToCharacter: true, entries: [] }
-  if (!Array.isArray(p.lore.entries)) p.lore.entries = []
+  if (!Array.isArray(p.lorebooks)) {
+    const old = (raw as any).lore
+    p.lorebooks = [old && typeof old === 'object' ? { ...blankBook(newId()), ...old, id: newId() } : blankBook(newId())]
+    delete (raw as any).lore
+  }
+  if (!p.lorebooks.length) p.lorebooks = [blankBook(newId())]
+  for (const b of p.lorebooks) {
+    if (!b.id) b.id = newId()
+    if (!Array.isArray(b.entries)) b.entries = []
+    if (typeof b.name !== 'string') b.name = ''
+    if (b.worldBookId === undefined) b.worldBookId = null
+    if (typeof b.linkToCharacter !== 'boolean') b.linkToCharacter = true
+  }
   if (!p.rel || typeof p.rel !== 'object') p.rel = blankRel()
   if (!Array.isArray(p.rel.nodes)) p.rel.nodes = []
   if (!Array.isArray(p.rel.links)) p.rel.links = []
@@ -743,6 +782,31 @@ export function upgradeProject(raw: any, newId: () => string): Project {
   return p
 }
 
+export function blankBook(id: string, name = ''): LoreBook {
+  return { id, name, worldBookId: null, linkToCharacter: true, entries: [] }
+}
+
+export function allEntries(p: Project): LoreEntry[] {
+  return p.lorebooks.flatMap(b => b.entries)
+}
+
+export function findEntry(p: Project, id: string): [LoreBook, LoreEntry] | null {
+  for (const b of p.lorebooks) {
+    const e = b.entries.find(x => x.id === id)
+    if (e) return [b, e]
+  }
+  return null
+}
+
+export function bookById(p: Project, id: string | null | undefined): LoreBook | undefined {
+  return id ? p.lorebooks.find(b => b.id === id) : undefined
+}
+
+export function bookDisplayName(p: Project, b: LoreBook): string {
+  const i = p.lorebooks.indexOf(b)
+  return b.name.trim() || (i <= 0 ? `${p.name} lore` : `Lorebook ${i + 1}`)
+}
+
 export function cardDisplayName(c: CardDoc) {
   return c.card.name.trim() || c.characterName || 'Unnamed card'
 }
@@ -752,7 +816,7 @@ export function summarizeProject(p: Project): ProjectSummary {
     id: p.id, name: p.name, updatedAt: p.updatedAt,
     cardNames: p.cards.map(cardDisplayName),
     editingCount: p.cards.filter(c => c.mode === 'edit' && c.characterId).length,
-    entryCount: p.lore.entries.length,
+    entryCount: allEntries(p).length,
     linkCount: p.rel.links.length,
   }
 }
@@ -831,11 +895,15 @@ export function readTarget(p: Project, target: string): string | null {
   if (kind === 'greeting') return findGreeting(p, a)?.[1].text ?? null
   if (kind === 'raw') return cardById(p, a)?.rawDescription ?? null
   if (kind === 'lore') {
-    const e = p.lore.entries.find(x => x.id === a)
+    const e = findEntry(p, a)?.[1]
     if (!e || !(LORE_TEXT_FIELDS as readonly string[]).includes(b)) return null
     return (e as any)[b] as string
   }
-  if (kind === 'lorebook' && a === 'name') return p.lore.name
+  if (kind === 'lorebook') {
+    // lorebook:<bookId>:name, or the older lorebook:name for the first book
+    const book = b === undefined ? p.lorebooks[0] : bookById(p, a)
+    return book ? book.name : null
+  }
   if (kind === 'rel' && b === 'label') return p.rel.links.find(x => x.id === a)?.label ?? null
   if (kind === 'node' && b === 'name') return p.rel.nodes.find(x => x.id === a)?.name ?? null
   if (kind === 'node' && b === 'note') return p.rel.nodes.find(x => x.id === a)?.note ?? null
@@ -875,12 +943,17 @@ export function writeTarget(p: Project, target: string, value: string): boolean 
     return true
   }
   if (kind === 'lore') {
-    const e = p.lore.entries.find(x => x.id === a)
+    const e = findEntry(p, a)?.[1]
     if (!e || !(LORE_TEXT_FIELDS as readonly string[]).includes(b)) return false
     ;(e as any)[b] = value
     return true
   }
-  if (kind === 'lorebook' && a === 'name') { p.lore.name = value; return true }
+  if (kind === 'lorebook') {
+    const book = b === undefined ? p.lorebooks[0] : bookById(p, a)
+    if (!book) return false
+    book.name = value
+    return true
+  }
   if (kind === 'rel' && b === 'label') {
     const l = p.rel.links.find(x => x.id === a)
     if (!l) return false
@@ -930,13 +1003,16 @@ export function targetLabel(p: Project | null, target: string): string {
   }
   if (kind === 'raw') return `${pre}Description (raw)`
   if (kind === 'lore') {
-    const e = p?.lore.entries.find(x => x.id === a)
+    const e = p ? findEntry(p, a)?.[1] : undefined
     const name = e ? e.title || 'Untitled entry' : 'Removed entry'
     if (!b) return `Lore entry: ${name}`
     const f = b === 'keys' ? 'keywords' : b === 'secondary' ? 'secondary keywords' : b === 'content' ? '' : b
     return f ? `${name} (${f})` : name
   }
-  if (kind === 'lorebook') return 'Lorebook name'
+  if (kind === 'lorebook') {
+    const book = p ? (b === undefined ? p.lorebooks[0] : bookById(p, a)) : undefined
+    return p && book && p.lorebooks.length > 1 ? `${bookDisplayName(p, book)} (name)` : 'Lorebook name'
+  }
   if (kind === 'rel') {
     const l = p?.rel.links.find(x => x.id === a)
     return l ? `Relationship ${nodeName(p, l.from)} ${l.reciprocal ? '↔' : '→'} ${nodeName(p, l.to)}` : 'Relationship'
@@ -1058,9 +1134,10 @@ export function compileMarkdown(p: Project, formats: Format[]): string {
     }
   }
   if (p.rel.links.length) out.push(`## Relationships\n\n${relText(p)}`)
-  if (p.lore.entries.length) {
-    out.push(`## Lorebook${p.lore.name ? `: ${p.lore.name}` : ''}`)
-    for (const e of p.lore.entries) {
+  for (const book of p.lorebooks) {
+    if (!book.entries.length) continue
+    out.push(`## Lorebook: ${bookDisplayName(p, book)}`)
+    for (const e of book.entries) {
       out.push(`### ${e.title || 'Untitled entry'}\n\nKeywords: ${splitKeys(e.keys).join(', ') || (e.constant ? '(always on)' : '(none)')}\n\n${e.content.trim()}`)
     }
   }
@@ -1094,7 +1171,7 @@ export function suggestChip(p: Project, target: string, budget: number | null): 
   const [kind, , field] = target.split(':')
   const trimmed = text.trim()
   if (kind === 'lore' && field === 'keys') {
-    const e = p.lore.entries.find(x => x.id === target.split(':')[1])
+    const e = findEntry(p, target.split(':')[1])?.[1]
     if (e && !trimmed && !e.constant) return { label: 'Suggest keywords', draft: `Suggest trigger keywords for the "${e.title || 'untitled'}" lore entry.`, quiet: true }
     return null
   }

@@ -2,6 +2,8 @@
 import type { LlmMessageDTO, LlmMessagePartDTO, SpindleAPI, StreamChunkDTO, ToolCallDTO, ToolSchemaDTO } from 'lumiverse-spindle-types'
 import {
   CARD_TEXT_FIELDS,
+  bookDisplayName,
+  findEntry,
   cardDisplayName,
   findSection,
   nodeName,
@@ -38,17 +40,20 @@ You help the user write a character card and its lorebook inside LumiSheet. The 
 - When the user changed something since your last turn, respect it. Do not undo their edits unless asked.
 - When your edits wait for approval, the user sees them as suggestions inside the field and can keep, edit or decline each one. Do not repeat a suggestion they declined unless they ask.
 - Write in the project's current format. Its note tells you how sections are printed.
-- If a request is ambiguous and expensive to guess, use ask_user with a few short options.
+- If a request is genuinely ambiguous and expensive to guess, ask about it in plain words first.
 - Keep chat replies short. Say what you changed and anything the user should decide.
 
 # Questions and lore
-- End most replies with one to three specific follow-up questions about the gaps that matter most: motives, history, relationships, secrets, costs, the world around the character.
+- Ask questions the way a curious friend would: in your reply, in plain words, open-ended. "What did her brother do that she still won't forgive?" invites a story; "A, B or C?" does not.
+- At the end of a reply ask one or two questions, at most three, about the gaps that matter most: motives, history, relationships, secrets, costs, the world around the character. Never a checklist.
 - When the user answers, write the answer into the sheet or lorebook right away. Do not just acknowledge it.
+- ask_user (the pop-up question card) is rare. Use it only when you are stuck on a real either-or decision that blocks the work, like which of two cards an edit belongs to, or when the user asks you to give them options. Never for brainstorming, preferences, tone, or anything the user could answer in a sentence. At most one ask_user card per turn, with one question, and no more often than once every several turns. When unsure, ask in plain text instead.
 - Watch for lore seeds: named people, places, groups, objects, events, customs and rules of the world. When one comes up and has no lore entry yet, offer to make one, or make it if the user has said to go ahead.
 - New lore entries get specific trigger keywords (the words people would actually say in chat) and content that says what the thing is, why it matters to the character, and what it looks like in a scene.
 - Use ask_user when the choice is between a few clear options. Use plain questions for open ones.
 - Don't ask what the sheet or chat already answers. Read first.
-- A project can hold several character cards that share one lorebook and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person (use format_id "side" for supporting cast who only need the short side character builder); otherwise put them on the graph with add_person or in the lorebook.
+- A project can hold several character cards, one or more lorebooks, and one relationship graph. Every lorebook is attached to the characters unless the user turned that off. Put an entry in the book it belongs to (book_id); make a new book with add_lorebook only when the user wants one, for example a separate book for a city or a faction.
+- A project can hold several character cards that share the lorebooks and one relationship graph. Each card has its own id; pass card_id to card tools. Add a card with add_card only when the user wants a full card for that person (use format_id "side" for supporting cast who only need the short side character builder); otherwise put them on the graph with add_person or in the lorebook.
 - Keep the relationship graph up to date. When the user tells you how two people relate, draw it with add_relationship. Labels are short ("older sister", "owes her money"). Use reciprocal for mutual ties, one-way for feelings that may not be returned.
 - You cannot save to the user's library yourself. When the card is ready, call open_apply_review so the user can review and apply it.`
 
@@ -72,7 +77,7 @@ export const TOOLS: ToolSchemaDTO[] = [
   { name: 'remove_section', description: 'Delete a section. The user may have to approve.', parameters: S('', { section_id: str('Section id'), reason: str('Why') }, ['section_id']) },
   { name: 'add_greeting', description: 'Add an alternate greeting to a card.', parameters: S('', { card_id: str('Card id from the sheet. Omit for the first card.'), text: str('Greeting text') }, ['text']) },
   { name: 'remove_greeting', description: 'Delete an alternate greeting. The user may have to approve.', parameters: S('', { greeting_id: str('Greeting id') }, ['greeting_id']) },
-  { name: 'add_lore_entry', description: 'Add a lorebook entry.', parameters: S('', { title: str('Entry title'), template: { type: 'string', enum: LORE_TEMPLATES.map(t => t.id), description: 'Starting template' }, keys: str('Comma-separated trigger keywords'), content: str('Entry content'), constant: boolT('Always active instead of keyword-triggered') }, ['title']) },
+  { name: 'add_lore_entry', description: 'Add a lorebook entry.', parameters: S('', { book_id: str('Lorebook id from the project. Omit for the first lorebook.'), title: str('Entry title'), template: { type: 'string', enum: LORE_TEMPLATES.map(t => t.id), description: 'Starting template' }, keys: str('Comma-separated trigger keywords'), content: str('Entry content'), constant: boolT('Always active instead of keyword-triggered') }, ['title']) },
   { name: 'set_lore_entry_options', description: 'Change activation settings on a lore entry.', parameters: S('', { entry_id: str('Entry id'), constant: boolT('Always active'), disabled: boolT('Disabled'), position: numT('0 before char defs, 1 after, 2 before AN, 3 after AN, 4 at depth, 5 before examples, 6 after examples'), depth: numT('Chat depth when position is 4'), order: numT('Insertion order'), probability: numT('Activation chance 0-100') }, ['entry_id']) },
   { name: 'remove_lore_entry', description: 'Delete a lore entry. The user may have to approve.', parameters: S('', { entry_id: str('Entry id'), reason: str('Why') }, ['entry_id']) },
   { name: 'set_format', description: 'Switch a card\'s description format. Ask the user first unless they asked for it.', parameters: S('', { card_id: str('Card id from the sheet. Omit for the first card.'), format_id: str('Format id from the enabled list'), add_missing_sections: boolT('Add the format\'s default sections that are missing') }, ['format_id']) },
@@ -85,7 +90,9 @@ export const TOOLS: ToolSchemaDTO[] = [
   { name: 'remove_person', description: 'Remove an extra person (not a card) and their relationships from the graph. The user may have to approve.', parameters: S('', { person_id: str('Person id') }, ['person_id']) },
   { name: 'reply_comment', description: 'Reply in a comment thread the user opened.', parameters: S('', { comment_id: str('Comment id'), text: str('Reply') }, ['comment_id', 'text']) },
   { name: 'resolve_comment', description: 'Mark a comment thread as resolved after handling it.', parameters: S('', { comment_id: str('Comment id') }, ['comment_id']) },
-  { name: 'ask_user', description: 'Ask the user one or more multiple-choice questions and wait for the answer.', parameters: S('', { questions: { type: 'array', items: { type: 'object', properties: { header: str('Very short label'), question: str('The question'), options: { type: 'array', items: { type: 'string' } }, multi: boolT('Allow several answers') }, required: ['question', 'options'] } } }, ['questions']) },
+  { name: 'add_lorebook', description: 'Make another lorebook in this project, for a place, a faction or a separate part of the world. Only when the user wants a separate book.', parameters: S('', { name: str('Lorebook name') }, ['name']) },
+  { name: 'move_lore_entry_to_book', description: 'Move a lore entry into a different lorebook of this project.', parameters: S('', { entry_id: str('Entry id'), book_id: str('Lorebook id') }, ['entry_id', 'book_id']) },
+  { name: 'ask_user', description: 'Rarely used. Shows the user a pop-up card with one multiple-choice question and waits. Only for a real either-or decision that blocks the work. For anything else, ask in your reply in plain words.', parameters: S('', { questions: { type: 'array', items: { type: 'object', properties: { header: str('Very short label'), question: str('The question'), options: { type: 'array', items: { type: 'string' } }, multi: boolT('Allow several answers') }, required: ['question', 'options'] } } }, ['questions']) },
   { name: 'list_library_characters', description: 'Search the user\'s Lumiverse character library.', parameters: S('', { search: str('Name to search for, optional') }) },
   { name: 'read_library_character', description: 'Read a character card from the user\'s library.', parameters: S('', { character_id: str('Character id') }, ['character_id']) },
   { name: 'list_world_books', description: 'List the user\'s lorebooks (world books).', parameters: S('', {}) },
@@ -190,13 +197,15 @@ export function sheetText(p: Project, formats: Format[]): string {
   lines.push(`${p.cards.length} card${p.cards.length === 1 ? '' : 's'}: ${p.cards.map(c => `${cardDisplayName(c)} (${c.id})`).join(', ')}`)
   lines.push('')
   p.cards.forEach((card, i) => { lines.push(...cardText(p, card, formats, i), '') })
-  lines.push(`# Lorebook${p.lore.name ? ` "${p.lore.name}"` : ''} [lorebook:name] (shared by every card)`)
-  if (!p.lore.entries.length) lines.push('(no entries)')
-  for (const e of p.lore.entries) {
-    lines.push(`### ${e.title || 'Untitled'} (entry id ${e.id}) title [lore:${e.id}:title]`)
-    lines.push(`Keywords [lore:${e.id}:keys]: ${e.keys || '(none)'}${e.secondary ? ` | Secondary [lore:${e.id}:secondary]: ${e.secondary}` : ''}`)
-    lines.push(`Settings: ${e.constant ? 'always active' : 'keyword-triggered'}${e.disabled ? ', disabled' : ''}, position ${e.position}, order ${e.order}, chance ${e.probability}%`)
-    lines.push(`Content [lore:${e.id}:content]:`, e.content || '(empty)')
+  for (const book of p.lorebooks) {
+    lines.push(`# Lorebook "${bookDisplayName(p, book)}" (book id ${book.id}, name [lorebook:${book.id}:name])${book.linkToCharacter ? ', attached to the characters' : ', not attached'}`)
+    if (!book.entries.length) lines.push('(no entries)')
+    for (const e of book.entries) {
+      lines.push(`### ${e.title || 'Untitled'} (entry id ${e.id}) title [lore:${e.id}:title]`)
+      lines.push(`Keywords [lore:${e.id}:keys]: ${e.keys || '(none)'}${e.secondary ? ` | Secondary [lore:${e.id}:secondary]: ${e.secondary}` : ''}`)
+      lines.push(`Settings: ${e.constant ? 'always active' : 'keyword-triggered'}${e.disabled ? ', disabled' : ''}, position ${e.position}, order ${e.order}, chance ${e.probability}%`)
+      lines.push(`Content [lore:${e.id}:content]:`, e.content || '(empty)')
+    }
   }
   lines.push('', '# Relationship graph')
   const words = { cards: 'each card gets a Relationships section', lore: 'one always-on lorebook entry', none: 'not exported, planning only' }
@@ -296,10 +305,17 @@ function pendingText(p: Project, target: string) {
   return p.proposals.find(x => x.target === target)?.after ?? readTarget(p, target)
 }
 
+/** Tools that only look at things. Everything else is refused while planning. */
+const READ_ONLY = new Set(['view_sheet', 'list_library_characters', 'read_library_character', 'list_world_books', 'read_world_book', 'read_chat', 'ask_user', 'reply_comment'])
+
 async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; event: ToolEvent; error?: boolean }> {
   const a = (call.args || {}) as Record<string, any>
   const p = r.project
   const s = (k: string) => (typeof a[k] === 'string' ? a[k] : '')
+
+  if (r.session.mode === 'plan' && !READ_ONLY.has(call.name)) {
+    return { result: 'Planning mode is on, so nothing in the project can change. Describe this step in your plan instead; the user will switch to building to carry it out.', event: { name: call.name, summary: `Held back while planning: ${call.name.replace(/_/g, ' ')}`, status: 'denied' }, error: true }
+  }
 
   for (const h of r.settings.hooks) {
     if (!globMatch(h.tool, call.name)) continue
@@ -312,7 +328,7 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
 
   if (REMOVALS.has(call.name) && r.settings.requireChangeApproval) {
     const what = call.name === 'remove_section' ? `the section "${findSection(p, s('section_id'))?.[1].title ?? s('section_id')}"`
-      : call.name === 'remove_lore_entry' ? `the lore entry "${p.lore.entries.find(x => x.id === s('entry_id'))?.title ?? s('entry_id')}"`
+      : call.name === 'remove_lore_entry' ? `the lore entry "${findEntry(p, s('entry_id'))?.[1].title ?? s('entry_id')}"`
       : call.name === 'remove_relationship' ? `the relationship "${(() => { const l = p.rel.links.find(x => x.id === s('relationship_id')); return l ? `${nodeName(p, l.from)} – ${nodeName(p, l.to)}: ${l.label}` : s('relationship_id') })()}"`
       : call.name === 'remove_person' ? `${p.rel.nodes.find(x => x.id === s('person_id'))?.name ?? 'a person'} from the graph`
       : 'an alternate greeting'
@@ -379,14 +395,22 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
       const e = await ops.addEntry(opCtx(r), p, tpl, s('title'), {
         keys: s('keys'), constant: a.constant === true,
         ...(s('content') ? { content: r.settings.requireChangeApproval ? '' : s('content') } : {}),
-      })
+      }, s('book_id') || null)
       if (r.settings.requireChangeApproval && s('content')) await ops.propose(opCtx(r), p, `lore:${e.id}:content`, s('content'), 'New entry')
       return done(`Added entry ${e.id}.`, `Added lore entry "${e.title || 'Untitled'}"`)
     }
     case 'set_lore_entry_options': {
       const id = s('entry_id')
       for (const k of ['constant', 'disabled', 'position', 'depth', 'order', 'probability']) if (a[k] !== undefined) await ops.setEntryOpt(opCtx(r), p, id, k, a[k])
-      return done('Updated.', `Changed settings on "${p.lore.entries.find(x => x.id === id)?.title || 'an entry'}"`)
+      return done('Updated.', `Changed settings on "${findEntry(p, id)?.[1].title || 'an entry'}"`)
+    }
+    case 'add_lorebook': {
+      const b = await ops.addBook(opCtx(r), p, s('name'))
+      return done(`Made lorebook ${b.id}. Pass book_id "${b.id}" to add_lore_entry to fill it.`, `Made the lorebook "${bookDisplayName(p, b)}"`)
+    }
+    case 'move_lore_entry_to_book': {
+      await ops.moveEntryToBook(opCtx(r), p, s('entry_id'), s('book_id'))
+      return done('Moved.', `Moved "${findEntry(p, s('entry_id'))?.[1].title || 'an entry'}" to ${bookDisplayName(p, ops.needBook(p, s('book_id')))}`)
     }
     case 'remove_lore_entry':
       await ops.removeEntry(opCtx(r), p, s('entry_id'))
@@ -451,7 +475,9 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
     }
     case 'ask_user': {
       const st = r.settings
-      const qs: AskQuestion[] = (Array.isArray(a.questions) ? a.questions : []).slice(0, st.askMaxQuestions).map((q: any) => ({
+      const recent = r.session.messages.slice(-8).filter(m => m.ask && m !== r.msg).length
+      if (recent >= 1 || r.msg.ask) throw new ops.OpError('You asked a pop-up question recently. Ask this one in your reply in plain words instead.')
+      const qs: AskQuestion[] = (Array.isArray(a.questions) ? a.questions : []).slice(0, Math.min(st.askMaxQuestions, 2)).map((q: any) => ({
         header: String(q?.header ?? '').slice(0, st.askHeaderMaxChars),
         question: String(q?.question ?? ''),
         options: (Array.isArray(q?.options) ? q.options : []).map(String).filter(Boolean).slice(0, st.askMaxOptions),
@@ -547,6 +573,12 @@ export function systemPrompt(s: Settings, p: Project, formats: Format[], history
   if (s.standingInstructions.trim()) parts.push('# Standing instructions from the user\n' + s.standingInstructions.trim())
   if (session.pinnedChat) parts.push(`# Pinned roleplay chat: "${session.pinnedChat.chatName}" with ${session.pinnedChat.characterName}\n${chatText}`)
   if (session.summary) parts.push('# Earlier in this conversation (summary)\n' + session.summary)
+  if (session.mode === 'plan') parts.push(`# Planning mode is ON
+The user wants to plan before anything is written. You can read the sheet, the library and chats, but tools that change the project are switched off.
+- Talk the ideas through with the user and ask your questions.
+- When there is enough to go on, write a clear plan in your reply: which cards, sections, lore entries, lorebooks and relationships you would add or change, and what each would say in a line or two. Use a short numbered list.
+- Say the plan is ready and that the user can press "Build it" to switch to building. Do not pretend to have made changes.`)
+  else if (session.messages.slice(session.summarizedCount).some(m => m.planned)) parts.push('# Building\nPlanning mode was switched off. If the user agreed to a plan above, carry it out now with your tools, step by step, then say what you did.')
   return parts.filter(Boolean).join('\n\n')
 }
 
@@ -688,7 +720,7 @@ export async function runTurn(t: TurnInput): Promise<void> {
   const settings = await loadSettings(userId)
   const formats = await loadFormats(userId)
 
-  const reply: DoodleMessage = { id: uid('m'), role: 'assistant', text: '', attachments: [], tools: [], ts: Date.now() }
+  const reply: DoodleMessage = { id: uid('m'), role: 'assistant', text: '', attachments: [], tools: [], ts: Date.now(), ...(session.mode === 'plan' ? { planned: true } : {}) }
   session.messages.push(reply)
   let lastSent = 0
   const progress = (force = false) => {
