@@ -1,6 +1,6 @@
 // @bun
 // src/shared.ts
-var VERSION = "0.2.2";
+var VERSION = "0.2.3";
 var SAMPLER_DEFS = [
   { key: "temperature", label: "Temperature", wire: "temperature", type: "float", min: 0, max: 2, step: 0.01, hint: 1 },
   { key: "maxTokens", label: "Max response", wire: "max_tokens", type: "int", min: 1, max: 128000, step: 1, hint: 8192 },
@@ -2093,12 +2093,12 @@ Answer: ${(answers[i] ?? []).join(", ") || "(skipped)"}`).join(`
 `), "Asked the user");
     }
     case "list_library_characters": {
-      const res = await spindle.characters.list({ limit: 50, ...s("search") ? { search: s("search").slice(0, 200) } : {} });
+      const res = await spindle.characters.list({ limit: 50, ...s("search") ? { search: s("search").slice(0, 200) } : {}, userId: r.userId });
       return done(res.data.map((c) => `${c.id}: ${c.name}${c.tags?.length ? ` [${c.tags.slice(0, 5).join(", ")}]` : ""}`).join(`
 `) || "No characters found.", `Searched the library${s("search") ? ` for "${s("search")}"` : ""}`);
     }
     case "read_library_character": {
-      const c = await spindle.characters.get(s("character_id"));
+      const c = await spindle.characters.get(s("character_id"), r.userId);
       if (!c)
         throw new OpError("No character with that id.");
       const parts = [`Name: ${c.name}`, `Description:
@@ -2110,15 +2110,15 @@ ${clip(c.mes_example, 4000)}`, `Tags: ${c.tags.join(", ")}`];
 `), `Read "${c.name}" from the library`);
     }
     case "list_world_books": {
-      const res = await spindle.world_books.list({ limit: 100 });
+      const res = await spindle.world_books.list({ limit: 100, userId: r.userId });
       return done(res.data.map((b) => `${b.id}: ${b.name}`).join(`
 `) || "No lorebooks.", "Listed lorebooks");
     }
     case "read_world_book": {
-      const b = await spindle.world_books.get(s("world_book_id"));
+      const b = await spindle.world_books.get(s("world_book_id"), r.userId);
       if (!b)
         throw new OpError("No lorebook with that id.");
-      const es = await spindle.world_books.entries.list(b.id, { limit: 500 });
+      const es = await spindle.world_books.entries.list(b.id, { limit: 500, userId: r.userId });
       return done(`Lorebook "${b.name}"
 
 ` + es.data.map((e) => `### ${e.comment || "Untitled"} (keys: ${e.key.join(", ") || "none"}${e.constant ? ", always on" : ""})
@@ -2282,7 +2282,8 @@ ${session.summary}
 ` : "") + transcript }
     ],
     ...s.connectionId ? { connection_id: s.connectionId } : {},
-    signal
+    signal,
+    userId
   });
   const text = typeof res === "string" ? res : String(res?.content ?? "");
   if (!text.trim())
@@ -2305,6 +2306,7 @@ async function streamOnce(r, messages, onText, onReason) {
     messages,
     tools: TOOLS,
     signal: r.signal,
+    userId: r.userId,
     ...st.connectionId ? { connection_id: st.connectionId } : {}
   };
   const params = parameters(st);

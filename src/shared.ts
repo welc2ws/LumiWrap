@@ -1,6 +1,6 @@
 // Types and pure helpers shared by the backend and the drawer.
 
-export const VERSION = '0.2.2'
+export const VERSION = '0.2.3'
 
 export type Author = 'you' | 'doodle' | 'system'
 

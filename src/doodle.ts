@@ -468,23 +468,23 @@ async function runTool(r: RunCtx, call: ToolCallDTO): Promise<{ result: string; 
       return done(qs.map((q, i) => `${q.question}\nAnswer: ${(answers[i] ?? []).join(', ') || '(skipped)'}`).join('\n\n'), 'Asked the user')
     }
     case 'list_library_characters': {
-      const res = await spindle.characters.list({ limit: 50, ...(s('search') ? { search: s('search').slice(0, 200) } : {}) })
+      const res = await spindle.characters.list({ limit: 50, ...(s('search') ? { search: s('search').slice(0, 200) } : {}), userId: r.userId })
       return done(res.data.map(c => `${c.id}: ${c.name}${c.tags?.length ? ` [${c.tags.slice(0, 5).join(', ')}]` : ''}`).join('\n') || 'No characters found.', `Searched the library${s('search') ? ` for "${s('search')}"` : ''}`)
     }
     case 'read_library_character': {
-      const c = await spindle.characters.get(s('character_id'))
+      const c = await spindle.characters.get(s('character_id'), r.userId)
       if (!c) throw new ops.OpError('No character with that id.')
       const parts = [`Name: ${c.name}`, `Description:\n${clip(c.description, 12000)}`, `Personality: ${clip(c.personality, 3000)}`, `Scenario: ${clip(c.scenario, 3000)}`, `First message:\n${clip(c.first_mes, 4000)}`, `Example dialogue:\n${clip(c.mes_example, 4000)}`, `Tags: ${c.tags.join(', ')}`]
       return done(parts.join('\n\n'), `Read "${c.name}" from the library`)
     }
     case 'list_world_books': {
-      const res = await spindle.world_books.list({ limit: 100 })
+      const res = await spindle.world_books.list({ limit: 100, userId: r.userId })
       return done(res.data.map(b => `${b.id}: ${b.name}`).join('\n') || 'No lorebooks.', 'Listed lorebooks')
     }
     case 'read_world_book': {
-      const b = await spindle.world_books.get(s('world_book_id'))
+      const b = await spindle.world_books.get(s('world_book_id'), r.userId)
       if (!b) throw new ops.OpError('No lorebook with that id.')
-      const es = await spindle.world_books.entries.list(b.id, { limit: 500 })
+      const es = await spindle.world_books.entries.list(b.id, { limit: 500, userId: r.userId })
       return done(`Lorebook "${b.name}"\n\n` + es.data.map(e => `### ${e.comment || 'Untitled'} (keys: ${e.key.join(', ') || 'none'}${e.constant ? ', always on' : ''})\n${clip(e.content, 2500)}`).join('\n\n'), `Read lorebook "${b.name}"`)
     }
     case 'read_chat': {
@@ -612,6 +612,7 @@ export async function compact(userId: string, session: Session, s: Settings, for
     ],
     ...(s.connectionId ? { connection_id: s.connectionId } : {}),
     signal,
+    userId,
   } as any)
   const text = typeof res === 'string' ? res : String(res?.content ?? '')
   if (!text.trim()) return false
@@ -644,7 +645,7 @@ export interface TurnInput {
 async function streamOnce(r: RunCtx, messages: LlmMessageDTO[], onText: (t: string) => void, onReason: (t: string) => void) {
   const st = r.settings
   const req: any = {
-    type: 'quiet', messages, tools: TOOLS, signal: r.signal,
+    type: 'quiet', messages, tools: TOOLS, signal: r.signal, userId: r.userId,
     ...(st.connectionId ? { connection_id: st.connectionId } : {}),
   }
   const params = parameters(st)
